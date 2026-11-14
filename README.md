@@ -128,6 +128,7 @@ examples/           演示文本
 - 工具超时依赖 context 协作，无法强杀忽略 context 的阻塞实现。
 - 认证、审批、沙箱执行器目前只有注册期 fail-closed 门控，尚未提供真实运行时服务。
 - LLM 失败不自动重试；解析失败不自动修复。
+- MCP 客户端目前只有设计文档（[docs/mcp.md](docs/mcp.md)），尚未实现；当前版本仍只内置只读 `read_file`。
 
 ## 设计文档
 
@@ -135,6 +136,7 @@ examples/           演示文本
 - [Parser 详细设计](docs/parser.md)
 - [LLM Adapter 详细设计](docs/llm_adapter.md)
 - [工具定义设计](docs/tool_definition.md)
+- [MCP 系统设计](docs/mcp.md)（设计稿，未实现）
 - [read_file 详细设计](docs/read_file.md)
 - [Agent Loop 详细设计](docs/agent_loop.md)
 - [CLI 详细设计](docs/cli.md)
