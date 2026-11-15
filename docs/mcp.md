@@ -2,13 +2,13 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | v0.1 |
+| 文档版本 | v0.2 |
 | 状态 | 设计稿，未实现 |
-| 日期 | 2026-11-14 |
+| 日期 | 2026-11-15 |
 | 上位设计 | [DESIGN.md](../DESIGN.md) |
 | 关联设计 | [工具定义](tool_definition.md)、[Agent Loop](agent_loop.md)、[CLI](cli.md) |
 | 计划实现位置 | `internal/mcp/`、`internal/config/`、`internal/tool/`、`internal/cli/` |
-| 协议基线 | MCP 2026-07-28（现代）；2025-11-25 / 2025-06-18 / 2025-03-26（遗留，自动回退） |
+| 协议基线 | MCP 2026-07-28（现代）；2025-11-25 / 2025-06-18（遗留）；2025-03-26（遗留，best-effort） |
 | 范围 | SimpleAgent 作为 MCP Host/Client，消费外部服务器的 tools |
 
 > 本文档定义 SimpleAgent 接入 MCP 的 v1 设计，不包含实现。v1 只允许只读工具；认证、审批、沙箱仍遵循 [工具定义](tool_definition.md) 的 fail-closed 规则。当前运行时没有审批器和沙箱执行器，因此可能修改环境的 MCP 工具不会被注册，而不是静默执行。
@@ -26,6 +26,7 @@
 7. 默认只读、默认必需服务器失败即启动失败、默认不继承完整环境变量、默认不执行网络重定向；所有风险行为都必须显式配置。
 8. 对启动、发现、调用、关闭设置明确的超时、字节上限和并发上限，避免不可信 Server 拖垮 Agent。
 9. 不引入第三方依赖，继续只使用 Go 标准库；所有协议层可在无外网、无真实 Server 的情况下测试。
+10. 明确兼容性停止线：v1 承诺 **L1 工具型 MCP 客户端**，不追求全量 MCP 客户端。
 
 ### 1.2 非目标
 
@@ -111,6 +112,8 @@ MCP 的 `inputSchema` 是任意 JSON Schema（2020-12，允许 `$ref`、组合�
 | HTTP+SSE（2024-11-05） | 已移除 | 已废弃 | 否 |
 | OAuth | 支持 | 支持 | 否；只支持静态 Header |
 
+> v1 的兼容目标是 **L1 工具型客户端**，详见 `3.6`；`2025-03-26` 为 best-effort。
+
 ### 3.2 版本协商
 
 全局配置 `mcp.protocol` 和单 Server 的 `protocol` 都接受：
@@ -131,7 +134,7 @@ MCP 的 `inputSchema` 是任意 JSON Schema（2020-12，允许 `$ref`、组合�
 支持的具体版本：
 
 - 现代：`2026-07-28`。
-- 遗留：`2025-11-25`、`2025-06-18`、`2025-03-26`。服务器返回其他版本时，Server 启动失败并给出可操作错误。
+- 遗留：`2025-11-25`、`2025-06-18`、`2025-03-26`（best-effort）。服务器返回其他版本时，Server 启动失败并给出可操作错误。
 - 不支持：`2024-11-05` 及更早版本。
 
 ### 3.3 现代协议要点
@@ -179,6 +182,62 @@ MCP 的 `inputSchema` 是任意 JSON Schema（2020-12，允许 `$ref`、组合�
 | `Last-Event-ID` | 不支持；断流后请求失败，不自动重放 |
 | HTTP GET MCP 端点 | 不发起 |
 | OAuth 动态注册 | 不支持；静态 Header 由配置提供 |
+
+### 3.6 兼容性目标（L0 / L1 / L2）
+
+v1 的目标不是“全量 MCP 客户端”，而是 **L1 工具型 MCP 客户端**。MCP 是能力协商协议：客户端只需实现自己声明的能力；只实现 tools、声明空 client capabilities 是合法子集。
+
+| 级别 | 范围 | 定位 |
+|---|---|---|
+| L0 协议骨架 | JSON-RPC、stdio、`tools/list` / `tools/call` | 只够连假 Server，不作为目标 |
+| **L1 工具型客户端** | L0 + 版本协商、Streamable HTTP、遗留回退、分页、错误/取消、Schema 透传、HTTP Header、限额 | **v1 目标** |
+| L2 全量客户端 | L1 + resources/prompts/sampling/elicitation/roots/subscriptions/tasks/OAuth/MRTR UI/热更新 | 当前不做 |
+
+L1 的能力边界：
+
+| 能力 | 级别 | v1 处理 |
+|---|---|---|
+| JSON-RPC 2.0、ID、错误、取消、无 batch | 必须 | 实现 |
+| 现代 `2026-07-28` + 遗留 `2025-11-25` / `2025-06-18` | 必须 | 实现 |
+| `2025-03-26` | 可选 / best-effort | 复用遗留路径，跳过协议头；不作为硬性验收 |
+| `2024-11-05` 及 HTTP+SSE | 不做 | 明确拒绝 |
+| stdio | 必须 | 实现 |
+| Streamable HTTP（POST + JSON/SSE） | 必须 | 实现；不做 GET |
+| `tools/list` 分页、`tools/call` | 必须 | 实现 |
+| `inputSchema` 透传、顶层对象/尺寸/深度检查、Server 校验参数 | 必须 | 实现；不做本地 JSON Schema 语义校验 |
+| `resultType`、`content`、`structuredContent`、`isError` | 必须 | 实现 |
+| `input_required`（MRTR） | 已知缺口 | 返回明确错误，不挂起 |
+| `outputSchema` | 可选（SHOULD） | 接受并记录；本地不校验 |
+| 现代 HTTP Header：`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name`、`Mcp-Param-*`、Base64 sentinel、`x-mcp-header` | 必须 | 实现 |
+| 遗留 `initialize` / `initialized`、`Mcp-Session-Id`、`2025-06-18+` 协议头 | 必须 | 实现 |
+| 空 client capabilities、未声明请求回 `-32601` | 必须 | 实现 |
+| resources / prompts / completions | 不做 | 忽略；不注册 |
+| sampling / elicitation / roots | 不做 | 回 `-32601` 或返回 `input_required` 错误 |
+| subscriptions/listen、list_changed 热更新 | 不做 | 快照；只记录通知 |
+| tasks 扩展 | 不做 | `taskSupport=required` 的 tool 排除 |
+| OAuth / 动态注册 | 不做 | 静态 Header；需要 OAuth 的 Server 不可用 |
+| 自动重连/重试 | 不做 | 失败快速返回 |
+| 全量 JSON Schema 校验 | 不做 | Server 权威；只做外形/限额 |
+| MCP Server 模式 | 不做 | 独立项目 |
+
+**停止线**：
+
+- 只暴露 resources/prompts、完全不暴露 tools 的 Server，不在 L1 范围；发现 0 个 tools 后 warning，不崩溃。
+- 需要 OAuth、elicitation、sampling 或 roots 的 Tool，L1 不能完成；返回可操作错误，不静默降级。
+- 写工具、需要审批/沙箱的工具不注册；这是比 MCP 更严格的策略，不是协议错误。
+- `input_required` 必须被识别并显式失败，不能让调用挂起。
+- `2025-03-26` 只保证基本 tools 流程；不承诺旧版 SSE、GET 流或新特性。
+
+**升级到 L2 的触发条件**：
+
+1. 目标 Server 只提供 resources/prompts，没有 tools。
+2. 目标 Server 强制 OAuth。
+3. 目标 Tool 必须 elicitation/sampling/roots。
+4. 要做写工具，且审批/沙箱已经落地。
+5. 需要 subscriptions、tasks 或运行期热更新。
+6. 需要长驻会话或跨问题复用。
+
+验收项见 `12.6` 第 21-26 条。
 
 ## 4. 总体架构
 
@@ -1393,7 +1452,8 @@ Agent 的 trace 与 MCP 诊断是两条独立通道：
 | SSE | 单事件流、多 data 行、注释、event/id 字段、空事件、超长行、流提前结束、最终响应匹配 |
 | HTTP | JSON/SSE 响应、202 通知、401/403/404/429/5xx、Content-Type 错误、重定向拒绝、Header 校验、Base64 sentinel、x-mcp-header |
 | era | 现代 discover、-32022、现代错误、遗留回退、探测超时、配置强制 modern/legacy、版本无交集 |
-| legacy | initialize 参数、initialized 通知、session ID、协议头、服务器请求 ping/roots、结果无 resultType |
+| legacy | initialize 参数、initialized 通知、session ID、协议头、服务器请求 ping/roots、结果无 resultType、2025-03-26 best-effort |
+| compatibility | 空 capabilities、-32601、resources-only Server、input_required 显式错误、outputSchema 接受、2025-03-26/2024-11-05 |
 | policy | annotated_read_only、allowlist、deny 优先、assume_read_only、task required 排除、x-mcp-header 非法排除 |
 | adapter | 别名映射、参数尺寸、结果 text/structured/isError/空/超限/非法字符、metadata、错误码映射 |
 | manager | 多 Server 顺序、必需/可选失败、部分成功、别名冲突、关闭幂等、上下文取消 |
@@ -1484,6 +1544,12 @@ func helperCommand(t *testing.T, mode string) []string {
 18. `make check` 全绿，跨平台编译通过。
 19. 新增逻辑有表驱动测试和至少一个失败路径测试。
 20. README、DESIGN.md、docs/ 的入口与状态同步，明确“设计稿/未实现”直到代码合入。
+21. client capabilities 为 `{}`；对未声明的服务器请求返回 `-32601`，不中断主流程。
+22. `input_required` 返回明确错误，不挂起；`outputSchema` 被接受并记录，本地不做语义校验（记录为 SHOULD 缺口）。
+23. 只暴露 resources/prompts、没有 tools 的 Server 不导致崩溃：发现 0 个 tools 并 warning。
+24. `2025-03-26` 作为 best-effort 通过基本 tools 流程；`2024-11-05` 明确拒绝。
+25. L1 兼容性测试矩阵执行；真实 Server smoke 默认跳过。
+26. 文档明确 L1 停止线和升级到 L2 的条件。
 
 ## 13. 实现计划
 
@@ -1507,7 +1573,7 @@ func helperCommand(t *testing.T, mode string) []string {
 | 4 | Streamable HTTP + SSE + 现代 Header | `internal/mcp/{http,sse}.go`、httptest | JSON/SSE、Header、Base64 sentinel、x-mcp-header |
 | 5 | 遗留回退 + session | `internal/mcp/era.go`、`http.go`、`stdio.go` | initialize/initialized、session、ping/roots 处理 |
 | 6 | 命名、策略、Adapter、Manager、CLI 接线 | `internal/mcp/{naming,policy,adapter,manager}.go`、`internal/cli/cli.go` | 多 Server、必需/可选、别名冲突、e2e |
-| 7 | 文档收敛与运维样例 | README、DESIGN、docs/mcp.md、示例配置 | 状态、限制、验收标准同步 |
+| 7 | 文档收敛、兼容性矩阵与运维样例 | README、DESIGN、docs/mcp.md、示例配置 | L1 停止线、验收项、状态同步 |
 
 阶段 3 可能超过单 PR 400 行的建议。可以拆成：
 
@@ -1541,6 +1607,8 @@ func helperCommand(t *testing.T, mode string) []string {
 - [ ] 失败路径是否有测试：401、版本不兼容、JSON 错误、SSE 断流、进程退出、取消？
 - [ ] 关闭是否幂等，是否回收子进程和 goroutine？
 - [ ] 文档是否明确“无 OS 沙箱、无审批、只读、未实现”？
+- [ ] 是否明确 L1 停止线，没有声明 capabilities 之外的能力？
+- [ ] `input_required` 是否显式失败而不是挂起？
 
 ## 14. 已知限制、偏差与开放问题
 
@@ -1577,6 +1645,9 @@ func helperCommand(t *testing.T, mode string) []string {
 | 不支持 OAuth | 需要浏览器/回调/凭据存储；与单次 CLI 不匹配 |
 | `Mcp-Name`/`Mcp-Param-*` 只实现规范要求的 Base64 sentinel | 其他编码/代理约定不在 v1 范围 |
 | 只支持 tools/list 分页，不支持缓存字段 | 单次运行不需要缓存；`ttlMs` 忽略 |
+| MRTR `input_required` 只返回明确错误，不实现 elicitation/sampling/roots | L1 没有交互 UI；显式失败优于挂起 |
+| `outputSchema` 只接受并记录，不做本地语义校验 | SHOULD 而非 MUST；避免引入 JSON Schema 校验器 |
+| `2025-03-26` 为 best-effort，不作为硬性验收 | 老版本占比下降；代码路径基本复用 |
 
 ### 14.3 开放问题
 
@@ -1600,8 +1671,9 @@ func helperCommand(t *testing.T, mode string) []string {
 
 | 决策 | 选择 | 理由 |
 |---|---|---|
-| 协议范围 | 现代 2026-07-28 + 遗留 2025-11-25/06-18/03-26 | 兼顾未来与现有生态 |
+| 协议范围 | 现代 2026-07-28 + 遗留 2025-11-25/06-18 + 03-26 best-effort | 兼顾未来与现有生态 |
 | 传输 | stdio + Streamable HTTP | 覆盖本地与远程；不实现已废弃的 HTTP+SSE |
+| 兼容目标 | L1 工具型 MCP 客户端 | 能力协商允许 tools-only；避免 L2 复杂度 |
 | 工具能力 | 只读 tools | 与项目非目标、审批/沙箱缺失一致 |
 | 参数模型 | 外部 Schema 模式 | 保留 MCP 的完整 JSON Schema 能力 |
 | 名称 | `mcp_<server>_<tool>` 别名 | 防冲突、防冒用、兼容现有正则 |
