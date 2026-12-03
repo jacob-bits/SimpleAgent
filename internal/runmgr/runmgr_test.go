@@ -10,6 +10,8 @@ import (
 	"simpleagent/internal/agent"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store"
+	"simpleagent/internal/store/memory"
 )
 
 type scriptedRunner struct {
@@ -90,7 +92,12 @@ func testConfig() runmgr.Config {
 
 func newManager(t *testing.T, cfg runmgr.Config, runner runmgr.Runner) *runmgr.Manager {
 	t.Helper()
-	m, err := runmgr.New(cfg, runner)
+	return newManagerWithStore(t, cfg, runner, memory.New())
+}
+
+func newManagerWithStore(t *testing.T, cfg runmgr.Config, runner runmgr.Runner, st store.Store) *runmgr.Manager {
+	t.Helper()
+	m, err := runmgr.New(cfg, runner, st)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -432,5 +439,50 @@ func TestCloseCancelsAndRejects(t *testing.T) {
 
 	if _, err := m.Start(context.Background(), runmgr.Request{TenantID: "acme", Question: "q"}); !errors.Is(err, runmgr.ErrClosed) {
 		t.Fatalf("Start after Close error = %v, want ErrClosed", err)
+	}
+}
+
+// TestRunStateAndEventsArePersisted checks the write-through: after the run
+// finishes, the store holds the same terminal state and the same event order
+// the live subscribers saw.
+func TestRunStateAndEventsArePersisted(t *testing.T) {
+	st := memory.New()
+	runner := &scriptedRunner{
+		result: agent.Result{Answer: "Orion", Steps: 2, Reason: agent.StopFinalAnswer, Duration: 5 * time.Millisecond},
+		events: []agent.Event{
+			{Kind: agent.EventStep, Step: 1, Thought: "look"},
+			{Kind: agent.EventStop, Step: 2, StopReason: agent.StopFinalAnswer},
+		},
+	}
+	m := newManagerWithStore(t, testConfig(), runner, st)
+
+	rec := startRun(t, m, "question")
+	waitState(t, m, "acme", rec.ID, run.StateSucceeded)
+
+	stored, err := st.GetRun(context.Background(), "acme", rec.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if stored.State != run.StateSucceeded || stored.Answer != "Orion" || stored.Steps != 2 {
+		t.Fatalf("stored run = %+v", stored)
+	}
+	if stored.StartedAt.IsZero() || stored.FinishedAt.IsZero() {
+		t.Fatalf("stored run timestamps incomplete: %+v", stored)
+	}
+
+	events, err := st.Events(context.Background(), "acme", rec.ID, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("stored events = %d, want 2", len(events))
+	}
+	for i, ev := range events {
+		if ev.Seq != int64(i+1) {
+			t.Fatalf("event %d has seq %d, want %d", i, ev.Seq, i+1)
+		}
+	}
+	if events[1].Kind != string(agent.EventStop) || events[1].StopReason != string(agent.StopFinalAnswer) {
+		t.Fatalf("stop event = %+v", events[1])
 	}
 }

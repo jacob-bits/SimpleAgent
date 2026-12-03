@@ -1,6 +1,6 @@
 # Phase 2 设计：持久化与恢复
 
-> 状态：设计稿，待评审 · 日期：2026-12-04
+> 状态：实施中（第 0–1 步已落地）· 日期：2026-12-04
 > 上游：[overview.md](overview.md) §7 Phase 2、§5 数据模型；[readiness.md](readiness.md)
 > 相关：[phase1.md](phase1.md)（单实例服务）、[stack.md](stack.md)（选型与版本）、[dependency_policy.md](../dependency_policy.md)
 
