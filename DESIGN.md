@@ -818,6 +818,7 @@ var (
 ### 12.1 扩展点
 
 - **新增工具**：实现 `Tool` 接口并注册，prompt 自动包含新工具。
+- **MCP 客户端**：按 [docs/mcp.md](docs/mcp.md) 接入外部 MCP Server，把只读 tools 投影到现有 Registry；当前为设计稿，未实现。
 - **原生 tool calling**：保留 Agent 循环和终止判断，只替换 LLM Adapter 与解析层。
 - **Token 预算**：把字符统计替换为模型 tokenizer 计数。
 - **上下文压缩**：保留 system、原问题和最近 observation，摘要旧步骤。
@@ -838,6 +839,7 @@ var (
 - `cost_per_use` 是静态分成本，不等同于实际账单；动态 token 成本需结合 `ToolResult.TokensUsed` 单独计入预算账本。
 - 参数模型暂不支持 ARRAY 元素和 OBJECT 属性的嵌套定义，深层校验由工具实现负责。
 - LLM Adapter 暂不支持流式、重试和原生 tool calling；DeepSeek 默认 thinking，ReAct 场景应显式关闭或提高 `max_tokens`。
+- MCP 客户端尚未实现，当前仍只有内置 `read_file`；设计、协议基线、安全边界和验收标准见 [docs/mcp.md](docs/mcp.md)。
 
 ---
 
