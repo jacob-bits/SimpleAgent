@@ -201,6 +201,7 @@ func (m *Manager) List(tenantID string, limit int, cursor string) ([]*Record, st
 func (m *Manager) Cancel(tenantID, id string) error
 func (m *Manager) Subscribe(tenantID, id string, afterSeq int64) (<-chan Event, func(), error)
 func (m *Manager) Close(ctx context.Context) error
+func (m *Manager) Draining() bool // /readyz 用：Close 之后返回 true
 ```
 
 错误：`ErrQueueFull`、`ErrNotFound`、`ErrNotCancelable`、`ErrUnknownTenant`、`ErrClosed`。
@@ -371,7 +372,7 @@ Phase 2 落地方式：`internal/obs` 增加极简 exposer（`text/plain; versio
 | run 不存在或跨租户 | 404 | `RUN_NOT_FOUND` | false |
 | 取消已终态 run | 409 | `RUN_TERMINAL` | false |
 | 队列与并发都满 | 429 + Retry-After | `TOO_MANY_RUNS` | true |
-| 运行失败 | 200 的 run 对象 `status=failed` | `LLM_ERROR`/`TIMEOUT`/`INVALID_RESPONSE`/`UPSTREAM_INVALID` | 视 code |
+| 运行失败 | 200 的 run 对象 `status=failed` | `LLM_ERROR`/`TIMEOUT`/`INVALID_RESPONSE`/`UPSTREAM_INVALID`/`AGENT_LIMIT` | 视 code |
 | 运行超出 `max_history_chars` | 200 的 run 对象 `status=failed` | `CONTEXT_BUDGET`（与 `INPUT_TOO_LARGE` 区分） | false |
 | panic | 500 | `INTERNAL` | false |
 
