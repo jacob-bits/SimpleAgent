@@ -9,6 +9,7 @@
 | 决策 | 结论 |
 |---|---|
 | 存储 | Postgres 单库；`internal/store` 接口 + memory / postgres 两个实现 |
+| 配置 | YAML 文件 + viper `v1.21.0`（[ADR-0007](../adr/0007-config-yaml-viper.md)）；默认值 < 文件 < 显式 flag，不绑定 env、不热加载 |
 | 队列 | `FOR UPDATE SKIP LOCKED` 抢任务，不引 Redis；事件与状态同事务 |
 | 驱动 | `github.com/jackc/pgx/v5 v5.13.0`（MIT，`go 1.25`，兼容 1.26 下限） |
 | 迁移 | 自写约 80 行：`//go:embed` + `schema_migrations` + advisory lock；不引 goose / golang-migrate |
@@ -24,6 +25,7 @@
 
 **做**：
 
+- 配置栈迁移：JSON → YAML + viper（§13 第 0 步）；
 - `internal/store`：接口、memory 实现、postgres 实现；
 - schema 与迁移、`/readyz` 探活 DB、`STORE_UNAVAILABLE`；
 - DB 队列 + 租约 + 心跳 + reaper、`interrupted` 终态；
@@ -50,14 +52,19 @@ migrations/              0001_init.sql 起
 |---|---|---|---|---|---|
 | `github.com/jackc/pgx/v5` | `v5.13.0` | 1.25 | MIT | 6 个直接（pgpassfile / pgservicefile / puddle / x/sync / x/text），无 cgo | Postgres 驱动、连接池、`LISTEN/NOTIFY` |
 | `github.com/prometheus/client_golang` | `v1.25.0` | 1.26 | Apache-2.0 | 约 15 个（common / procfs / protobuf / xxhash / compress 等） | `/metrics` 暴露 |
+| `github.com/spf13/viper` | `v1.21.0` | 1.23 | MIT | 17 个直接（多数仅测试用），运行时约 10 个 | 配置读取、格式识别与层级合并；见 [ADR-0007](../adr/0007-config-yaml-viper.md) |
+
+viper 的维护状态不满足依赖政策 §2「近 12 个月有发布或提交」：最近发布 2025-09、最近提交 2025-10。按该条目的例外条款登记，理由写在 ADR-0007——配置层功能稳定、上游仍在处理 issue。这是本阶段**唯一**带例外的依赖，复评触发点是出现安全问题。
 
 不引入的候选：
 
 - **lib/pq v1.12.3**：零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch，维护节奏慢于 pgx。否决。
-- **goose / golang-migrate**：只要 `embed + 一个版本表 + advisory lock`，约 80 行；引入它们会带来一条比迁移逻辑本身大得多的依赖树。否决。
-- **testcontainers-go**：集成测试用 CI 的 Postgres service + `TEST_DATABASE_URL` 即可，不需要在测试里拉 Docker。否决。
+- **goose / golang-migrate**：只要 `embed` + 版本表 + advisory lock，约 80 行；引入它们会带来一条比迁移逻辑本身大得多的依赖树。否决。
+- **testcontainers-go**：集成测试用 CI 的 Postgres service + `TEST_DATABASE_URL` 即可。否决。
+- **只引 `gopkg.in/yaml.v3` 自写合并**：依赖最小，但合并与覆盖逻辑要自己写并测试；如果将来要砍掉 viper，这是首选回退。当前否决。
+- **koanf**：模块化、依赖更小，但生态与示例少于 viper。当前否决。
 
-`prometheus/client_golang` 是 stack §1 决策 2 已定的；代价是 15 个模块。若将来回到零依赖，可换成手写 exposer（text/plain 0.0.4，约 150 行）——那是一次显式决策，不在本阶段做。
+`prometheus/client_golang` 是 stack §1 决策 2 已定的；代价是约 15 个模块。若将来回到零依赖，可换成手写 exposer（text/plain 0.0.4，约 150 行）——那是一次显式决策，不在本阶段做。
 
 ## 4. 数据模型
 
@@ -198,23 +205,80 @@ type Store interface {
 
 ## 10. 配置
 
-~~~json
-"store": {
-  "driver": "postgres",
-  "dsn_env": "SIMPLEAGENT_DATABASE_URL",
-  "max_conns": 8,
-  "min_conns": 0
-},
-"worker": {
-  "poll_interval_ms": 500,
-  "heartbeat_seconds": 10,
-  "stale_after_seconds": 30
-},
-"retention": { "days": 30, "sweep_minutes": 60 },
-"metrics": { "enabled": true }
-~~~
+配置文件是 YAML，由 viper 读取（格式按扩展名识别；`.json` 仍能读，但不再出现在文档与示例里）。完整示例：
 
-校验规则：`driver` 只能是 `memory` / `postgres`；`postgres` 时 `dsn_env` 必填且**只从环境变量读**（ADR-0003 的同一原则：密钥不上命令行、不进配置文件）；`stale_after_seconds` 必须 ≥ 3× `heartbeat_seconds`。
+```yaml
+llm:
+  base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY        # 只存变量名，明文永不进配置文件
+  model: gpt-4o-mini
+  temperature: 0
+  max_tokens: 1024
+  timeout_seconds: 60
+
+agent:
+  min_steps: 1
+  max_steps: 8
+  max_repeated_actions: 2
+  no_progress_threshold: 0.95
+  no_progress_min_chars: 80
+  max_history_chars: 200000
+  timeout_seconds: 120
+  verbose: false
+
+tools:
+  allowed_root: .
+  max_file_bytes: 65536
+
+server:
+  addr: 127.0.0.1:8080
+  max_concurrent_runs: 4
+  queue_size: 32
+  run_timeout_seconds: 120
+  shutdown_seconds: 15
+  api_keys_env: SIMPLEAGENT_API_KEYS
+  metrics_enabled: true
+  tenants:
+    acme:
+      allowed_roots: ["/srv/acme/docs"]
+
+store:
+  driver: memory                     # memory | postgres
+  postgres:
+    dsn_env: SIMPLEAGENT_DATABASE_URL   # 与 host/database 二选一
+    max_conns: 8
+    min_conns: 0
+    connect_timeout_seconds: 5
+    # 不用 DSN 时的结构化写法；密码仍然只给变量名
+    host: 127.0.0.1
+    port: 5432
+    database: simpleagent
+    user: simpleagent
+    sslmode: disable
+    password_env: SIMPLEAGENT_DB_PASSWORD
+
+worker:
+  poll_interval_ms: 500
+  heartbeat_seconds: 10
+  stale_after_seconds: 30
+
+retention:
+  days: 30
+  sweep_minutes: 60
+```
+
+优先级（不变）：内置默认值 < 配置文件 < 显式 flag。
+
+规则：
+
+- **严格解码**：`viper.UnmarshalExact` + `ErrorUnused`，未知字段报错并映射为 `ErrInvalidConfig`（退出码 2）；关闭 mapstructure 的弱类型输入，`"4"` 不会静默变 4。
+- **结构体标签**：`mapstructure` 与 `json` 标签同名（viper 的键不区分大小写，我们的键全小写）。
+- **密钥与 DSN**：`*_env` 只存变量名，使用点 `os.Getenv`；配置结构体与日志永不持有明文（ADR-0003）。不使用 viper 的 `AutomaticEnv` / `BindEnv`。
+- **不热加载**：启动时读一次，不使用 `WatchConfig`。
+- **校验**：`config.Validate()` 仍是唯一校验点——driver 枚举、`postgres` 时 `dsn_env` 与 `database` 恰好一个、`stale_after_seconds ≥ 3 × heartbeat_seconds`、`retention.days ≥ 1` 等。
+- **配置文件位置**：`-config <path>` 显式指定，默认用内置默认值；不搜索 `/etc`、`$HOME` 或当前目录。
+
+迁移：`config.example.json` → `config.example.yaml`；`-config` 语义不变；README、[docs/cli.md](../cli.md) 与示例配置在 §13 第 0 步一起改，避免文档与代码两套说法并存。
 
 ## 11. API 契约变化
 
@@ -239,19 +303,23 @@ type Store interface {
 
 ## 13. PR 拆分
 
-1. `store` 接口 + memory 实现 + `runmgr` 写入改造（行为不变，默认 memory，带 `store` 契约测试）。
+0. **配置栈迁移**：YAML + viper——严格解码、`mapstructure` 标签、校验、`config.example.yaml`、CLI 与 server 接线、README 与 [docs/cli.md](../cli.md) 同步。先做，因为它决定后面所有配置段长什么样。
+1. `store` 接口 + memory 实现 + `runmgr` 写入改造（行为不变，默认 memory，带 store 契约测试）。
 2. postgres 实现 + schema + 迁移 + CI 集成测试。
 3. 队列租约 / 心跳 / reaper / `interrupted` + 幂等键。
 4. 结算账本 + `/metrics` + 保留期 sweeper + `/readyz` 探活。
-5. 文档收口：stack/readiness 更新、phase2 从设计稿转已实施。
+5. 文档收口：stack / readiness 更新、phase2 从设计稿转已实施。
 
-## 14. 开放决策（需维护者确认）
+## 14. 已决事项（2026-12-04）
 
-| # | 决策 | 选项 | 建议 |
-|---|---|---|---|
-| 1 | 账本 | 仅结算 / 预扣 + 配额 | 仅结算（当前没有租户预算，预扣无从执行） |
-| 2 | OIDC | Phase 2 / Phase 3 | Phase 3（先补持久化，认证换代单独做） |
-| 3 | 默认 store | memory / postgres | memory + 启动 warning（本地开箱即用），postgres 进示例配置 |
-| 4 | `/metrics` 暴露 | 同 mux 不鉴权 / 独立监听 | 同 mux（单实例、默认回环），文档写清绑定 |
-| 5 | 表范围 | 5 张表 / 9 张表 | 5 张（runs / run_events / tool_invocations / usage_ledger / idempotency_keys） |
-| 6 | Prometheus SDK | SDK / 手写 exposer | SDK（stack 已定），若在意 15 个模块可改手写 |
+| # | 决策 | 结论 |
+|---|---|---|
+| 1 | 账本 | 仅结算；`hold` 与配额留到 Phase 3 |
+| 2 | OIDC | Phase 3；Phase 2 保持静态 Key 与 dev-local |
+| 3 | 默认 store | `memory` + 启动 warning；`postgres` 写进示例配置 |
+| 4 | `/metrics` | 与主 mux 同端口、不鉴权；README 写清绑定要求 |
+| 5 | 表范围 | 本阶段 5 张表；`messages` / `sessions` / `approvals` / `audit_log` 留到 Phase 3 |
+| 6 | 指标实现 | Prometheus SDK（stack 决策 2） |
+| 7 | 配置栈 | YAML + viper `v1.21.0`，见 [ADR-0007](../adr/0007-config-yaml-viper.md) |
+
+未决项：无。
