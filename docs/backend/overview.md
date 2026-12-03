@@ -334,13 +334,15 @@ run.finished | run.canceled
 
 ### Phase 1 — 可并发的单实例服务
 
-- `cmd/server` + `internal/api`（Go 1.22 ServeMux，不引框架）；
-- 中间件：recover、request-id、访问日志、超时、静态 API Key 鉴权、指标；
-- `run.Manager`：状态机、信号量准入、每租户并发上限、取消；
-- `store` 接口 + 内存实现；SSE 按步推送；
-- `/healthz`、`/readyz`、`/metrics`；优雅关闭（停止接入 → 排空 → 落终态）。
+> 实施设计见 [phase1.md](phase1.md)；以下只保留阶段目标，细节以设计稿为准。
 
-**验收**：100 并发 Run 无 goroutine 泄漏（goleak）；取消在 1 秒内生效；关闭时不丢终态。
+- `cmd/server` + `internal/api`（Go 1.22 ServeMux，不引框架）；
+- 中间件：recover、request-id、访问日志、超时、静态 API Key 鉴权；
+- `internal/runmgr`：状态机、信号量准入、取消；
+- 内存态 Record；SSE 按步推送；
+- `/healthz`、`/readyz`；优雅关闭（停止接入 → 排空 → 落终态）。`/metrics` 留到 Phase 2。
+
+**验收**：100 并发 Run 在 `-race` 下无竞态；取消在 1 秒内生效；关闭时不丢终态。
 
 ### Phase 2 — 持久化与异步
 
