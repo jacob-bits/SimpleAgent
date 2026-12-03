@@ -641,7 +641,7 @@ func openErr(err error) error {
 
 已知取舍：
 
-- 为兼容 Go 1.22，采用手工路径校验，而不是 Go 1.24 的 `os.Root` 或 Linux `openat2`。若后续提高最低 Go 版本，可替换底层实现，从根本上消除 TOCTOU，对外接口不变。
+- 当前实现是手工路径校验，而不是 `os.Root` 或 Linux `openat2`。最低 Go 版本已升到 1.25，`os.Root` 可用；替换底层实现能从根本上消除 TOCTOU，对外接口不变（改造另行评审）。
 - 预 `Lstat` 可避免正常场景下打开 FIFO 阻塞，但无法消除“检查后替换为 FIFO”的竞态；高安全场景应使用容器或内核级约束。
 - 不禁止根内符号链接和硬链接；只保证最终解析目标在根内。
 - 可选加固：在打开后比较预检查与 `fstat` 的 `os.SameFile`，拒绝打开期间被替换的文件；或在 Unix 上使用 `O_NONBLOCK` 打开。当前设计不强制，以保持实现简单和跨平台。
@@ -778,6 +778,6 @@ go test ./... -race
 ### 16.2 开放问题
 
 1. （已确定）Observation 中的文件正文边界转义见 [Agent Loop 详细设计](agent_loop.md) §12：Agent 用 JSON 对象包装正文，JSON 编码会转义尖括号和 &；本工具仍保持原文。
-2. 是否在 Unix 上额外使用 `O_NONBLOCK` 或 `openat2` 彻底关闭 FIFO/TOCTOU 窗口。当前以 Go 1.22 + 标准库为目标，暂不做平台特定实现。
+2. 是否在 Unix 上额外使用 `O_NONBLOCK` 或 `openat2` 彻底关闭 FIFO/TOCTOU 窗口。当前以标准库（含 `os.Root`）为目标，暂不做平台特定实现。
 3. 是否比较预检查与打开后文件的 `os.SameFile` 以拒绝打开期间被替换的文件。当前作为可选加固，不纳入 v0.2 必做范围。
 4. `memory_limit_mb=16` 与 `max_file_bytes` 的交叉校验是否在构造期强制失败，还是在配置层限制 `max_file_bytes` 上限。当前建议构造期失败。
