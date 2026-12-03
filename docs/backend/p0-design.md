@@ -37,10 +37,10 @@ gh api repos/jacob-bits/SimpleAgent/rulesets/27256452 \
 
 ### 2.1 版本与安装
 
-- 基线版本：v2.12.2（v2 系列）。
-- 硬约束：linter 二进制必须用不低于目标 Go 的版本构建。本机 Go 1.27.3 搭配 1.26 构建的 linter 会因 build cache 格式不兼容直接失败（实测 `no go files to analyze` / `reading srcfiles list`）。
-- 本地安装：`go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2`（用本机 1.27 构建）。
-- CI：`golangci/golangci-lint-action`，`version: v2.12.2`。
+- 基线版本：v2.15.0（v2 系列）。
+- 硬约束：linter 必须能读目标工具链的 export data。实测 v2.12.2 在 Go 1.27 上加载包失败（`export data version 5` 超出其支持范围），v2.15.0 已更新 x/tools，可与本机 Go 1.27 配合。
+- 本地安装：`go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`。
+- CI：`golangci/golangci-lint-action`，`version: v2.15.0`。
 
 ### 2.2 配置草案 `.golangci.yml`
 
@@ -73,7 +73,7 @@ issues:
 
 ### 2.3 基线策略
 
-- 规模：约 3.6k 行非测试代码、168 个测试，先全量跑一遍。
+- 规模：约 3.6k 行非测试代码、168 个测试，先全量跑一遍。实测首跑 53 条（errcheck 28、errorlint 18、nilerr 2、staticcheck 2、unused 1、usestdlibvars 2）。
 - 选择「一次修完」，不用 `issues.new-from-rev`：否则"新代码有门禁、旧代码没有"会长期并存。
 - 若首跑超过 50 条，退化为 `new-from-rev` + 一个 P1 清理任务，并在 PR 描述里记录。
 - 误报：`//nolint:<linter> // 理由`，由 nolintlint 强制；禁止裸 `//nolint`。
@@ -104,9 +104,9 @@ lint:
       with:
         go-version-file: go.mod
         cache: false
-    - uses: golangci/golangci-lint-action@v8
+    - uses: golangci/golangci-lint-action@v9
       with:
-        version: v2.12.2
+        version: v2.15.0
 ~~~
 
 - 独立 job 而不是并入 Test：失败原因一眼可辨，且可单独设为 required。
@@ -119,8 +119,8 @@ lint:
 
 | 工具 | 版本 | 用途 | 状态 |
 | --- | --- | --- | --- |
-| `golangci-lint` | `v2.12.2` | 本地与 CI 静态检查 | `adopted` |
-| `golangci/golangci-lint-action` | `v8` | CI 运行 golangci-lint | `adopted` |
+| `golangci-lint` | `v2.15.0` | 本地与 CI 静态检查 | `adopted` |
+| `golangci/golangci-lint-action` | `v9` | CI 运行 golangci-lint | `adopted` |
 
 ### 2.7 验收
 
