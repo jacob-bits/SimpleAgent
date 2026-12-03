@@ -346,6 +346,8 @@ run.finished | run.canceled
 
 ### Phase 2 — 持久化与异步
 
+> 实施设计见 [phase2.md](phase2.md)；以下只保留阶段目标，细节以设计稿为准。
+
 - Postgres + migrations：§5 的表；
 - 队列用 Postgres `SKIP LOCKED`（先不引 Redis）；worker pool；
 - 事件与状态同事务；`Idempotency-Key` 唯一约束；

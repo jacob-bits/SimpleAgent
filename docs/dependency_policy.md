@@ -15,7 +15,7 @@
 
 倾向标准库 / 自研：
 
-- 标准库已有等价能力，差异只是 API 手感（`flag` 对比 cobra、`net/http` 对比 Web 框架、`encoding/json` 对比第三方 JSON）。
+- 标准库已有等价能力，差异只是 API 手感（`flag` 对比 cobra、`net/http` 对比 Web 框架、`encoding/json` 对比第三方 JSON）。这一条在配置栈上已被显式推翻：见 [ADR-0007](adr/0007-config-yaml-viper.md)。
 - 需要的是一小段逻辑：重试、退避、字符串处理、简单 CLI 解析。
 - 自研规模小且测试边界清晰：几百行以内，能写表驱动和 fuzz。
 - 引入会显著扩大依赖树、要求 cgo，或让 `make cross` 的交叉编译失效。
@@ -57,6 +57,7 @@
 | 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
 | --- | --- | --- | --- |
 | `github.com/go-chi/chi/v5` | `adopted`（2026-12-03 引入，替换 Phase 1 的 ServeMux 路由） | 路由分组、`Mount`、中间件栈、URL 参数；手写要覆盖同样多的边界 | `net/http` ServeMux（中间件逐路由包一层、分组靠前缀拼接）；gin/echo（依赖树与框架耦合更重） |
+| `github.com/spf13/viper` | `proposed`（配置栈迁移，见 [ADR-0007](adr/0007-config-yaml-viper.md)；版本见 [backend/stack.md](backend/stack.md) §10） | YAML/JSON 读取、格式识别、默认值与文件合并、严格解码 | 只引 `gopkg.in/yaml.v3` 自写合并（首选回退）；koanf（生态较小）；继续用 stdlib JSON（无注释、每加一段手写解码） |
 
 状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
