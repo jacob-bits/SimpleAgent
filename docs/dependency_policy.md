@@ -68,8 +68,10 @@
 | --- | --- | --- | --- |
 | `actions/checkout` | `v7` | CI 检出代码 | `adopted` |
 | `actions/setup-go` | `v7` | CI 安装 Go（版本读 `go.mod`） | `adopted` |
+| `golangci-lint` | `v2.15.0` | 本地与 CI 静态检查 | `adopted` |
+| `golangci/golangci-lint-action` | `v9` | CI 运行 golangci-lint | `adopted` |
 
-开发机工具（如 `govulncheck`、linter）目前不固定版本、不进仓库；开始把它们作为门禁时，先登记再接入 CI。
+`golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 仍是开发机工具，接入 CI 时按同样流程登记。
 
 ### 4.3 待评估方向
 

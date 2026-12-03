@@ -5,6 +5,7 @@
 ## 开发环境
 
 - Go 1.22 及以上（以 `go.mod` 为准）
+- `golangci-lint` v2.15.0（`make check` 会运行）：`go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`
 - 标准库优先；引入外部依赖须先在 [docs/dependency_policy.md](docs/dependency_policy.md) 登记清单并获确认
 - 可选：`gh` CLI（命令行创建和查看 PR）；修改 `.github/workflows/` 时需要 `workflow` scope
 - 质量门禁的覆盖范围与已知缺口见 [docs/backend/readiness.md](docs/backend/readiness.md)
@@ -163,4 +164,4 @@ git config --local core.hooksPath .githooks
 
 ## 许可证
 
-本仓库尚未声明开源许可证。补充 LICENSE 之前，外部贡献请先与维护者确认授权方式。
+本仓库采用 [MIT](LICENSE) 许可证。

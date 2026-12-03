@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -121,7 +122,7 @@ func TestRunLLMError(t *testing.T) {
 		t.Fatalf("Run() = %+v", result)
 	}
 	var got *llm.HTTPError
-	if !errors.As(err, &got) || got.StatusCode != 500 {
+	if !errors.As(err, &got) || got.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("error = %v, want wrapped *llm.HTTPError", err)
 	}
 	if len(completer.calls) != 1 || len(registry.calls) != 0 {
@@ -394,6 +395,7 @@ func TestRunNilContext(t *testing.T) {
 	registry := &scriptedRegistry{defs: []tool.ToolDefinition{testDefinition()}}
 	agent := newTestAgent(t, testConfig(), completer, registry)
 
+	//nolint:staticcheck // 故意传 nil context，验证 Run 的 nil 防护
 	if _, err := agent.Run(nil, "question"); err == nil {
 		t.Fatal("Run(nil) error = nil")
 	}

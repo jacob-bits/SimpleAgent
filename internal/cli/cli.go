@@ -270,30 +270,30 @@ func isTerminal(r io.Reader) bool {
 }
 
 func printUsage(w io.Writer, fs *flag.FlagSet) {
-	fmt.Fprintln(w, "Usage: agent [flags] [question]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Run one ReAct question through the configured LLM and tools.")
-	fmt.Fprintln(w)
-	fmt.Fprintf(w, "If no question argument is provided and stdin is not a terminal, stdin is read as the question (maximum %d bytes).\n", maxQuestionBytes)
-	fmt.Fprintln(w, "Positional arguments take precedence over stdin.")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags:")
+	_, _ = fmt.Fprintln(w, "Usage: agent [flags] [question]")
+	_, _ = fmt.Fprintln(w)
+	_, _ = fmt.Fprintln(w, "Run one ReAct question through the configured LLM and tools.")
+	_, _ = fmt.Fprintln(w)
+	_, _ = fmt.Fprintf(w, "If no question argument is provided and stdin is not a terminal, stdin is read as the question (maximum %d bytes).\n", maxQuestionBytes)
+	_, _ = fmt.Fprintln(w, "Positional arguments take precedence over stdin.")
+	_, _ = fmt.Fprintln(w)
+	_, _ = fmt.Fprintln(w, "Flags:")
 	fs.SetOutput(w)
 	fs.PrintDefaults()
 	fs.SetOutput(io.Discard)
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Examples:")
-	fmt.Fprintln(w, "  agent -config config.example.json \"根据 examples/notes.txt，项目代号是什么？\"")
-	fmt.Fprintln(w, "  agent -config config.example.json -verbose \"主要风险是什么？\"")
-	fmt.Fprintln(w, "  cat question.txt | agent -config config.example.json")
-	fmt.Fprintln(w, "  agent -- \"-question text\"")
+	_, _ = fmt.Fprintln(w)
+	_, _ = fmt.Fprintln(w, "Examples:")
+	_, _ = fmt.Fprintln(w, "  agent -config config.example.json \"根据 examples/notes.txt，项目代号是什么？\"")
+	_, _ = fmt.Fprintln(w, "  agent -config config.example.json -verbose \"主要风险是什么？\"")
+	_, _ = fmt.Fprintln(w, "  cat question.txt | agent -config config.example.json")
+	_, _ = fmt.Fprintln(w, "  agent -- \"-question text\"")
 }
 
 func printError(w io.Writer, err error) {
 	if err == nil {
 		return
 	}
-	fmt.Fprintf(w, "error: %s\n", sanitizeError(err.Error()))
+	_, _ = fmt.Fprintf(w, "error: %s\n", sanitizeError(err.Error()))
 }
 
 func sanitizeError(message string) string {
@@ -339,10 +339,10 @@ func warnMissingAPIKey(w io.Writer, cfg *config.Config) {
 		return
 	}
 	if cfg.LLM.APIKeyEnv == "" {
-		fmt.Fprintln(w, "warning: no LLM API key configured; requests may fail with 401")
+		_, _ = fmt.Fprintln(w, "warning: no LLM API key configured; requests may fail with 401")
 		return
 	}
-	fmt.Fprintf(w,
+	_, _ = fmt.Fprintf(w,
 		"warning: no LLM API key configured (set llm.api_key or %s); requests may fail with 401\n",
 		sanitizeError(cfg.LLM.APIKeyEnv),
 	)

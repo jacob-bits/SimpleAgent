@@ -260,7 +260,7 @@ func TestExecutePathSafety(t *testing.T) {
 
 	evil := root + "-evil"
 	writeTestFile(t, filepath.Join(evil, "secret.txt"), "evil")
-	t.Cleanup(func() { os.RemoveAll(evil) })
+	t.Cleanup(func() { _ = os.RemoveAll(evil) })
 	requireFailure(t, tr, bodyForPath(filepath.Join(evil, "secret.txt")), "path escapes allowed_root")
 }
 
