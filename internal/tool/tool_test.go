@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 )
 
@@ -362,12 +363,12 @@ func TestParameterTypes(t *testing.T) {
 			ft := &fakeTool{def: def}
 			invoker := tool.NewInvoker()
 
-			result, err := invoker.Invoke(context.Background(), ft, def, json.RawMessage(fmt.Sprintf(`{"value":%s}`, tt.valid)))
+			result, err := invoker.Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(fmt.Sprintf(`{"value":%s}`, tt.valid)))
 			if err != nil || !result.Success {
 				t.Fatalf("valid %s = (%+v, %v), want success", tt.name, result, err)
 			}
 
-			result, err = invoker.Invoke(context.Background(), ft, def, json.RawMessage(fmt.Sprintf(`{"value":%s}`, tt.invalid)))
+			result, err = invoker.Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(fmt.Sprintf(`{"value":%s}`, tt.invalid)))
 			if err != nil {
 				t.Fatalf("invalid %s error = %v, want nil", tt.name, err)
 			}

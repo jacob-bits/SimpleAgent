@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+
+	"simpleagent/internal/run"
 )
 
 const (
@@ -525,10 +527,11 @@ func (r ToolResult) Validate() error {
 	return nil
 }
 
-// Tool is implemented by every callable tool.
+// Tool is implemented by every callable tool. Call carries the per-run facts
+// (run id, principal, allowed roots) the tool may need.
 type Tool interface {
 	Definition() ToolDefinition
-	Execute(ctx context.Context, input json.RawMessage) (ToolResult, error)
+	Execute(ctx context.Context, call run.Call, input json.RawMessage) (ToolResult, error)
 }
 
 // Ptr returns a pointer to v. It is useful for optional metadata fields.

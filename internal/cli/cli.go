@@ -13,6 +13,7 @@ import (
 	"simpleagent/internal/agent"
 	"simpleagent/internal/config"
 	"simpleagent/internal/llm"
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 	"simpleagent/internal/tool/readfile"
 )
@@ -84,7 +85,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return exitUse
 	}
 
-	reader, err := readfile.New(cfg.Tools.AllowedRoot, cfg.Tools.MaxFileBytes)
+	if err := readfile.ValidateRoot(cfg.Tools.AllowedRoot); err != nil {
+		printError(stderr, err)
+		return exitUse
+	}
+	reader, err := readfile.New(cfg.Tools.MaxFileBytes)
 	if err != nil {
 		printError(stderr, err)
 		return exitUse
@@ -112,7 +117,19 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 	warnMissingAPIKey(stderr, cfg)
 
-	result, err := runner.Run(ctx, question)
+	runID, err := run.NewID()
+	if err != nil {
+		printError(stderr, fmt.Errorf("generate run id: %w", err))
+		return exitRun
+	}
+	runContext := agent.RunContext{
+		Context: run.Context{
+			RunID: runID,
+			Spec:  run.Spec{AllowedRoots: []string{cfg.Tools.AllowedRoot}},
+		},
+	}
+
+	result, err := runner.RunWith(ctx, runContext, question)
 	if err != nil {
 		printError(stderr, err)
 		return exitRun

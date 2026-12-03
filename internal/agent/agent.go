@@ -146,19 +146,36 @@ func validateAgentConfig(cfg config.AgentConfig) error {
 	return fmt.Errorf("%w: invalid agent config: %s", config.ErrInvalidConfig, strings.Join(problems, "; "))
 }
 
-// Run executes one question through the ReAct loop.
+// Run executes one question with the Agent's configured defaults. It is
+// equivalent to RunWith with a zero RunContext.
 func (a *Agent) Run(parent context.Context, question string) (Result, error) {
+	return a.RunWith(parent, RunContext{}, question)
+}
+
+// RunWith executes one question with a per-run context. Zero-valued fields in
+// rc fall back to the Agent's defaults; Events, when set, replaces the trace
+// sink for this run only. The receiver is copied per call, so the override
+// cannot leak into concurrent runs.
+func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (Result, error) {
 	if strings.TrimSpace(question) == "" {
 		return Result{}, ErrEmptyQuestion
 	}
 	if parent == nil {
 		return Result{}, errors.New("agent: nil context")
 	}
+	if rc.Events != nil {
+		a.trace = rc.Events
+	}
+	maxSteps := a.cfg.MaxSteps
+	if rc.Spec.MaxSteps > 0 {
+		maxSteps = rc.Spec.MaxSteps
+	}
+	maxHistory := a.cfg.MaxHistoryChars
+	if rc.Spec.MaxHistoryChars > 0 {
+		maxHistory = rc.Spec.MaxHistoryChars
+	}
 
-	runCtx, cancel := context.WithTimeout(
-		parent,
-		time.Duration(a.cfg.TimeoutSeconds)*time.Second,
-	)
+	runCtx, cancel := a.runContext(parent, rc.Spec.Deadline)
 	defer cancel()
 
 	messages := []llm.Message{
@@ -171,13 +188,13 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
 	var prevObservation string
 	hasPrevObservation := false
 
-	for step := 1; step <= a.cfg.MaxSteps; step++ {
+	for step := 1; step <= maxSteps; step++ {
 		if reason, err := contextStop(parent, runCtx); err != nil {
 			return a.finish(Result{Steps: step, Reason: reason}, err)
 		}
-		if n := historyBytes(messages); n > a.cfg.MaxHistoryChars {
+		if n := historyBytes(messages); n > maxHistory {
 			err := fmt.Errorf("%w: history has %d bytes, limit %d",
-				ErrContextBudget, n, a.cfg.MaxHistoryChars)
+				ErrContextBudget, n, maxHistory)
 			return a.finish(Result{Steps: step, Reason: StopHistoryBudget}, err)
 		}
 
@@ -221,7 +238,7 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
 
 		// The final allowed step may only finish the task. Do not execute a
 		// tool that can no longer be observed by another LLM decision.
-		if step == a.cfg.MaxSteps {
+		if step == maxSteps {
 			err := fmt.Errorf("%w: step %d is still an action", ErrMaxSteps, step)
 			return a.finish(Result{Steps: step, Reason: StopMaxSteps}, err)
 		}
@@ -249,7 +266,13 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
 			return a.finish(Result{Steps: step, Reason: reason}, err)
 		}
 
-		res, toolErr := a.tools.Execute(runCtx, st.Action, st.ActionInput)
+		var res tool.ToolResult
+		var toolErr error
+		if toolAllowed(rc.Spec.ToolAllowlist, st.Action) {
+			res, toolErr = a.tools.Execute(runCtx, rc.Call(), st.Action, st.ActionInput)
+		} else {
+			res = tool.ToolResult{Success: false, Error: fmt.Sprintf("tool %q is not allowed", st.Action)}
+		}
 		if toolErr != nil {
 			if reason, ctxErr := contextStop(parent, runCtx); ctxErr != nil {
 				return a.finish(Result{Steps: step, Reason: reason}, ctxErr)
@@ -279,8 +302,8 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
 		})
 	}
 
-	err := fmt.Errorf("%w: %d", ErrMaxSteps, a.cfg.MaxSteps)
-	return a.finish(Result{Steps: a.cfg.MaxSteps, Reason: StopMaxSteps}, err)
+	err := fmt.Errorf("%w: %d", ErrMaxSteps, maxSteps)
+	return a.finish(Result{Steps: maxSteps, Reason: StopMaxSteps}, err)
 }
 
 func (a *Agent) finish(result Result, err error) (Result, error) {
@@ -343,6 +366,31 @@ func classifyContextError(err error) (StopReason, error) {
 		return StopTimeout, fmt.Errorf("%w: %w", ErrTimeout, err)
 	}
 	return StopCanceled, fmt.Errorf("%w: %w", ErrCanceled, err)
+}
+
+// runContext applies the configured timeout, shortened by a run deadline.
+func (a *Agent) runContext(parent context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+	timeout := time.Duration(a.cfg.TimeoutSeconds) * time.Second
+	if !deadline.IsZero() {
+		if until := time.Until(deadline); until < timeout {
+			timeout = until
+		}
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
+// toolAllowed reports whether name is callable under the allowlist. A nil or
+// empty allowlist means "no restriction".
+func toolAllowed(allowlist []string, name string) bool {
+	if len(allowlist) == 0 {
+		return true
+	}
+	for _, allowed := range allowlist {
+		if allowed == name {
+			return true
+		}
+	}
+	return false
 }
 
 func historyBytes(messages []llm.Message) int {

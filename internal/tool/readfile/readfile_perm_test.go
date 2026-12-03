@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"simpleagent/internal/tool/readfile"
 )
 
 func TestExecutePermissionDenied(t *testing.T) {
@@ -26,11 +24,8 @@ func TestExecutePermissionDenied(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 
-	tr, err := readfile.New(root, 1024)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	result, err := tr.Execute(context.Background(), []byte(`{"path":"secret.txt"}`))
+	tr := newTestToolAt(t, root, 1024)
+	result, err := tr.execute(context.Background(), `{"path":"secret.txt"}`)
 	if err != nil {
 		t.Fatalf("Execute error = %v, want nil", err)
 	}
