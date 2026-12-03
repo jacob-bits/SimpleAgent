@@ -154,14 +154,14 @@ func normalizeInput(def ToolDefinition, input json.RawMessage) (json.RawMessage,
 	var raw map[string]json.RawMessage
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	if err := dec.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("decode action_input: %v", err)
+		return nil, fmt.Errorf("decode action_input: %w", err)
 	}
 	var trailing json.RawMessage
 	switch err := dec.Decode(&trailing); {
 	case err == nil:
 		return nil, errors.New("action_input must contain exactly one JSON object")
 	case !errors.Is(err, io.EOF):
-		return nil, fmt.Errorf("decode action_input: %v", err)
+		return nil, fmt.Errorf("decode action_input: %w", err)
 	}
 	if raw == nil {
 		raw = make(map[string]json.RawMessage)
@@ -186,7 +186,7 @@ func normalizeInput(def ToolDefinition, input json.RawMessage) (json.RawMessage,
 			if p.Default != nil {
 				encoded, err := json.Marshal(p.Default)
 				if err != nil {
-					return nil, fmt.Errorf("default for parameter %q is not JSON-serializable: %v", p.Name, err)
+					return nil, fmt.Errorf("default for parameter %q is not JSON-serializable: %w", p.Name, err)
 				}
 				raw[p.Name] = encoded
 			}
@@ -199,7 +199,7 @@ func normalizeInput(def ToolDefinition, input json.RawMessage) (json.RawMessage,
 
 	normalized, err := json.Marshal(raw)
 	if err != nil {
-		return nil, fmt.Errorf("encode normalized action_input: %v", err)
+		return nil, fmt.Errorf("encode normalized action_input: %w", err)
 	}
 	return normalized, nil
 }

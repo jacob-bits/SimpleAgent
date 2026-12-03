@@ -143,11 +143,13 @@ func (t *Tool) Execute(ctx context.Context, input json.RawMessage) (tool.ToolRes
 
 	real, err := t.resolve(in.Path)
 	if err != nil {
+		//nolint:nilerr // 工具失败以 ToolResult 返回给模型，不终止 Agent
 		return tool.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 
 	data, err := t.readFile(real)
 	if err != nil {
+		//nolint:nilerr // 工具失败以 ToolResult 返回给模型，不终止 Agent
 		return tool.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 
@@ -205,7 +207,7 @@ func (t *Tool) readFile(path string) (string, error) {
 	if err != nil {
 		return "", openErr(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	// Re-check after opening to narrow the stat/open race window.
 	fi, err := f.Stat()

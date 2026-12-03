@@ -126,7 +126,7 @@ func (c *Client) CompleteResult(ctx context.Context, messages []Message) (Result
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: encode request: %v", ErrRequest, err)
+		return Result{}, fmt.Errorf("%w: encode request: %w", ErrRequest, err)
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, c.timeout)
@@ -134,7 +134,7 @@ func (c *Client) CompleteResult(ctx context.Context, messages []Message) (Result
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return Result{}, fmt.Errorf("%w: build request: %v", ErrRequest, err)
+		return Result{}, fmt.Errorf("%w: build request: %w", ErrRequest, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -146,7 +146,7 @@ func (c *Client) CompleteResult(ctx context.Context, messages []Message) (Result
 	if err != nil {
 		return Result{}, classifyRequestError(ctx, reqCtx, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	data, tooLarge, err := readCapped(resp.Body, maxResponseBytes)
 	if err != nil {
@@ -161,7 +161,7 @@ func (c *Client) CompleteResult(ctx context.Context, messages []Message) (Result
 
 	var response chatResponse
 	if err := json.Unmarshal(data, &response); err != nil {
-		return Result{}, fmt.Errorf("%w: %v", ErrDecode, err)
+		return Result{}, fmt.Errorf("%w: %w", ErrDecode, err)
 	}
 	if len(response.Choices) == 0 {
 		return Result{}, ErrEmptyChoices
@@ -195,9 +195,9 @@ func classifyRequestError(ctx, reqCtx context.Context, err error) error {
 		return ctx.Err()
 	}
 	if reqCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w: %v", ErrTimeout, err)
+		return fmt.Errorf("%w: %w", ErrTimeout, err)
 	}
-	return fmt.Errorf("%w: %v", ErrRequest, err)
+	return fmt.Errorf("%w: %w", ErrRequest, err)
 }
 
 func validateMessages(messages []Message) error {
@@ -223,7 +223,7 @@ func buildEndpoint(baseURL string) (string, error) {
 	}
 	u, err := url.Parse(baseURL)
 	if err != nil {
-		return "", fmt.Errorf("llm: invalid base_url: %v", err)
+		return "", fmt.Errorf("llm: invalid base_url: %w", err)
 	}
 	if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 		return "", fmt.Errorf("llm: base_url must be http(s), got %q", u.Scheme)

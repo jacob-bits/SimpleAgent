@@ -95,7 +95,7 @@ func (e *ParseError) Error() string {
 	}
 	if e.Snippet != "" {
 		b.WriteString(" (raw=")
-		b.WriteString(fmt.Sprintf("%q", e.Snippet))
+		fmt.Fprintf(&b, "%q", e.Snippet)
 		b.WriteString(")")
 	}
 	return b.String()

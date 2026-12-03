@@ -1,11 +1,11 @@
-# 本地门禁：与 .github/workflows/ci.yml 的 Test / Build 保持一致
+# 本地门禁：与 .github/workflows/ci.yml 的 Test / Lint / Build 保持一致
 # 用法：make check（CI 会跑同一套命令）
 GO   ?= go
 PKGS := ./...
 
-.PHONY: check fmt fix vet build test cross
+.PHONY: check fmt fix lint vet build test cross
 
-check: fmt vet build test cross
+check: fmt vet lint build test cross
 
 fmt:
 	@out="$$(gofmt -l .)"; \
@@ -17,6 +17,9 @@ fmt:
 
 fix:
 	gofmt -w .
+
+lint:
+	golangci-lint run ./...
 
 vet:
 	$(GO) vet $(PKGS)

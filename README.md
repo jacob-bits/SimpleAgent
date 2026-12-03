@@ -153,3 +153,7 @@ make check
 ~~~
 
 提交方与接受方的完整约束见 [docs/pr-policy.md](docs/pr-policy.md)；维护者评审细节见 [docs/review.md](docs/review.md)。
+
+## 许可证
+
+[MIT](LICENSE)

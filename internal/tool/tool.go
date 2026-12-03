@@ -299,7 +299,7 @@ func (p ToolParameter) Validate() error {
 func (p ToolParameter) validateValue(raw json.RawMessage) error {
 	var value any
 	if err := json.Unmarshal(raw, &value); err != nil {
-		return fmt.Errorf("%s must be valid JSON: %v", p.Name, err)
+		return fmt.Errorf("%s must be valid JSON: %w", p.Name, err)
 	}
 	if value == nil {
 		return fmt.Errorf("%s must not be null", p.Name)
@@ -332,7 +332,7 @@ func (p ToolParameter) validateValue(raw json.RawMessage) error {
 		}
 		matched, err := regexp.MatchString(*p.Pattern, s)
 		if err != nil {
-			return fmt.Errorf("%s has an invalid pattern: %v", p.Name, err)
+			return fmt.Errorf("%s has an invalid pattern: %w", p.Name, err)
 		}
 		if !matched {
 			return fmt.Errorf("%s must match pattern %q", p.Name, *p.Pattern)
@@ -517,10 +517,10 @@ func (r ToolResult) Validate() error {
 		return fmt.Errorf("tokens_used must be >= 0, got %d", *r.TokensUsed)
 	}
 	if _, err := json.Marshal(r.Output); err != nil {
-		return fmt.Errorf("output is not JSON-serializable: %v", err)
+		return fmt.Errorf("output is not JSON-serializable: %w", err)
 	}
 	if _, err := json.Marshal(r.Metadata); err != nil {
-		return fmt.Errorf("metadata is not JSON-serializable: %v", err)
+		return fmt.Errorf("metadata is not JSON-serializable: %w", err)
 	}
 	return nil
 }
