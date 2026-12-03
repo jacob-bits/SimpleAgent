@@ -12,6 +12,10 @@ Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 
+## 依赖
+
+新增或更换外部依赖（Go 模块、CI Action、开发工具）之前：读 `docs/dependency_policy.md`，先把候选登记进清单并向维护者报告；确认前不改 `go.mod`。
+
 ## 文档治理
 
 **单一事实源**：每个语义只有一处正文，其余地方只放指针。复述即漂移——两处都在描述同一件事的那天，就是它开始分叉的那天。

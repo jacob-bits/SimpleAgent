@@ -31,7 +31,7 @@ jobs:
         with:
           # 以 go.mod 声明的版本为准，顺带验证"Go 1.22+ 可用"这个承诺
           go-version-file: go.mod
-          # 本项目零依赖、没有 go.sum，缓存没有收益
+          # 当前零依赖、没有 go.sum，缓存没有收益；引入模块依赖后改成 cache: true
           cache: false
 
       - name: Check formatting

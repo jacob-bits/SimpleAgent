@@ -141,7 +141,7 @@ sync main ─► branch ─► atomic commits ─► make check ─► push fork
 | 并发与资源 | 竞态、goroutine 泄漏、context 取消、超时 |
 | 安全 | `read_file` 的 `allowed_root` 逃逸（`..`、symlink、FIFO）、大小上限、密钥不落日志 |
 | 兼容性 | CLI flag、配置字段、退出码、stderr 格式 |
-| 依赖 | 仅标准库；新增依赖需单独讨论 |
+| 依赖 | 新增外部依赖是否已登记清单并获确认（见 [dependency_policy.md](dependency_policy.md)） |
 | 测试 | 是否覆盖失败路径，断言是否验证行为 |
 | 文档 | README、DESIGN.md、docs/ 是否同步 |
 
