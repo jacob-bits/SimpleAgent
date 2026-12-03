@@ -11,11 +11,9 @@ import (
 	"unicode"
 
 	"simpleagent/internal/agent"
+	"simpleagent/internal/app"
 	"simpleagent/internal/config"
-	"simpleagent/internal/llm"
 	"simpleagent/internal/run"
-	"simpleagent/internal/tool"
-	"simpleagent/internal/tool/readfile"
 )
 
 const (
@@ -85,31 +83,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return exitUse
 	}
 
-	if err := readfile.ValidateRoot(cfg.Tools.AllowedRoot); err != nil {
-		printError(stderr, err)
-		return exitUse
-	}
-	reader, err := readfile.New(cfg.Tools.MaxFileBytes)
-	if err != nil {
-		printError(stderr, err)
-		return exitUse
-	}
-	client, err := llm.New(cfg.LLM)
-	if err != nil {
-		printError(stderr, err)
-		return exitUse
-	}
-	registry, err := tool.NewRegistry(reader)
-	if err != nil {
-		printError(stderr, err)
-		return exitUse
-	}
-
 	agentOptions := make([]agent.Option, 0, 1)
 	if cfg.Agent.Verbose {
 		agentOptions = append(agentOptions, agent.WithTrace(newEventSink(stderr)))
 	}
-	runner, err := agent.New(cfg.Agent, client, registry, agentOptions...)
+	runner, err := app.BuildAgent(cfg, []string{cfg.Tools.AllowedRoot}, agentOptions...)
 	if err != nil {
 		printError(stderr, err)
 		return exitUse
