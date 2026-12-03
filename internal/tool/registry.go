@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+
+	"simpleagent/internal/run"
 )
 
 // Capabilities describes what the runtime can actually enforce. Tools must not
@@ -25,7 +27,7 @@ type RegistryOptions struct {
 // Registry is the read-only interface consumed by the Agent and prompt builder.
 type Registry interface {
 	Definitions() []ToolDefinition
-	Execute(ctx context.Context, name string, input json.RawMessage) (ToolResult, error)
+	Execute(ctx context.Context, call run.Call, name string, input json.RawMessage) (ToolResult, error)
 }
 
 // MapRegistry is a concurrency-safe in-memory tool registry.
@@ -141,7 +143,7 @@ func (r *MapRegistry) InputSchema(name string) (json.RawMessage, bool) {
 }
 
 // Execute runs a registered tool through the Invoker.
-func (r *MapRegistry) Execute(ctx context.Context, name string, input json.RawMessage) (ToolResult, error) {
+func (r *MapRegistry) Execute(ctx context.Context, call run.Call, name string, input json.RawMessage) (ToolResult, error) {
 	r.mu.RLock()
 	t, exists := r.tools[name]
 	def := r.defs[name]
@@ -150,5 +152,5 @@ func (r *MapRegistry) Execute(ctx context.Context, name string, input json.RawMe
 	if !exists {
 		return ToolResult{Success: false, Error: fmt.Sprintf("unknown tool: %s", name)}, nil
 	}
-	return r.invoker.Invoke(ctx, t, def, input)
+	return r.invoker.Invoke(ctx, t, def, call, input)
 }

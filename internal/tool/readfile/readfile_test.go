@@ -11,18 +11,38 @@ import (
 	"sync"
 	"testing"
 
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 	"simpleagent/internal/tool/readfile"
 )
 
-func newTestTool(t *testing.T, maxBytes int64) (*readfile.Tool, string) {
+func newTestTool(t *testing.T, maxBytes int64) (*testTool, string) {
 	t.Helper()
 	root := t.TempDir()
-	tr, err := readfile.New(root, maxBytes)
+	return newTestToolAt(t, root, maxBytes), root
+}
+
+// testTool binds a tool instance to the allowed root used by the test, so the
+// call sites stay unchanged after roots moved from construction to call time.
+type testTool struct {
+	*readfile.Tool
+	call run.Call
+}
+
+func newTestToolAt(t *testing.T, root string, maxBytes int64) *testTool {
+	t.Helper()
+	tr, err := readfile.New(maxBytes)
 	if err != nil {
-		t.Fatalf("New(%q, %d): %v", root, maxBytes, err)
+		t.Fatalf("New(%d): %v", maxBytes, err)
 	}
-	return tr, root
+	if err := readfile.ValidateRoot(root); err != nil {
+		t.Fatalf("ValidateRoot(%q): %v", root, err)
+	}
+	return &testTool{Tool: tr, call: run.Call{Roots: []string{root}}}
+}
+
+func (tt *testTool) execute(ctx context.Context, body string) (tool.ToolResult, error) {
+	return tt.Execute(ctx, tt.call, json.RawMessage(body))
 }
 
 func writeTestFile(t *testing.T, path, content string) {
@@ -40,9 +60,9 @@ func bodyForPath(path string) string {
 	return string(raw)
 }
 
-func execute(t *testing.T, tr *readfile.Tool, body string) (tool.ToolResult, error) {
+func execute(t *testing.T, tr *testTool, body string) (tool.ToolResult, error) {
 	t.Helper()
-	return tr.Execute(context.Background(), json.RawMessage(body))
+	return tr.execute(context.Background(), body)
 }
 
 func checkSuccess(t *testing.T, result tool.ToolResult, err error, want string) {
@@ -65,13 +85,13 @@ func checkSuccess(t *testing.T, result tool.ToolResult, err error, want string) 
 	}
 }
 
-func requireSuccess(t *testing.T, tr *readfile.Tool, body, want string) {
+func requireSuccess(t *testing.T, tr *testTool, body, want string) {
 	t.Helper()
 	result, err := execute(t, tr, body)
 	checkSuccess(t, result, err, want)
 }
 
-func requireFailure(t *testing.T, tr *readfile.Tool, body, want string) {
+func requireFailure(t *testing.T, tr *testTool, body, want string) {
 	t.Helper()
 	result, err := execute(t, tr, body)
 	if err != nil {
@@ -102,26 +122,26 @@ func assertJSONEqual(t *testing.T, got []byte, want string) {
 func TestNewValidation(t *testing.T) {
 	root := t.TempDir()
 
-	if _, err := readfile.New("", 1024); err == nil {
-		t.Fatal("New with empty root = nil error")
-	}
-	if _, err := readfile.New(root, 0); err == nil {
+	if _, err := readfile.New(0); err == nil {
 		t.Fatal("New with zero max bytes = nil error")
 	}
-	if _, err := readfile.New(filepath.Join(root, "missing"), 1024); err == nil {
-		t.Fatal("New with missing root = nil error")
+	if err := readfile.ValidateRoot(""); err == nil {
+		t.Fatal("ValidateRoot with empty root = nil error")
+	}
+	if err := readfile.ValidateRoot(filepath.Join(root, "missing")); err == nil {
+		t.Fatal("ValidateRoot with missing root = nil error")
 	}
 
 	file := filepath.Join(root, "file.txt")
 	writeTestFile(t, file, "x")
-	if _, err := readfile.New(file, 1024); err == nil || !strings.Contains(err.Error(), "not a directory") {
-		t.Fatalf("New(file) error = %v, want not a directory", err)
+	if err := readfile.ValidateRoot(file); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("ValidateRoot(file) error = %v, want not a directory", err)
 	}
 
-	if _, err := readfile.New(root, 8<<20); err == nil || !strings.Contains(err.Error(), "exceeds memory_limit_mb") {
+	if _, err := readfile.New(8 << 20); err == nil || !strings.Contains(err.Error(), "exceeds memory_limit_mb") {
 		t.Fatalf("New(large max) error = %v, want memory limit error", err)
 	}
-	if _, err := readfile.New(root, 7<<20); err != nil {
+	if _, err := readfile.New(7 << 20); err != nil {
 		t.Fatalf("New(7MiB) error = %v, want success", err)
 	}
 }
@@ -136,10 +156,7 @@ func TestNewRootSymlink(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
-	tr, err := readfile.New(link, 1024)
-	if err != nil {
-		t.Fatalf("New(symlink root): %v", err)
-	}
+	tr := newTestToolAt(t, link, 1024)
 	requireSuccess(t, tr, bodyForPath("notes.txt"), "inside")
 }
 
@@ -221,10 +238,7 @@ func TestExecutePathSafety(t *testing.T) {
 	writeTestFile(t, filepath.Join(root, "sub", "a.txt"), "nested")
 	writeTestFile(t, filepath.Join(outside, "secret.txt"), "outside")
 
-	tr, err := readfile.New(root, 1024)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	tr := newTestToolAt(t, root, 1024)
 
 	requireSuccess(t, tr, bodyForPath("notes.txt"), "inside")
 	requireSuccess(t, tr, bodyForPath("sub/a.txt"), "nested")
@@ -278,10 +292,7 @@ func TestExecuteSizeAndEncoding(t *testing.T) {
 		t.Fatalf("write nul-invalid.bin: %v", err)
 	}
 
-	tr, err := readfile.New(root, 8)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	tr := newTestToolAt(t, root, 8)
 
 	requireSuccess(t, tr, bodyForPath("exact.txt"), "12345678")
 	requireFailure(t, tr, bodyForPath("too-big.txt"), "file exceeds max_file_bytes")
@@ -314,7 +325,7 @@ func TestExecuteInputDefense(t *testing.T) {
 
 func TestExecuteZeroValue(t *testing.T) {
 	var tr readfile.Tool
-	_, err := tr.Execute(context.Background(), json.RawMessage(`{"path":"notes.txt"}`))
+	_, err := tr.Execute(context.Background(), run.Call{}, json.RawMessage(`{"path":"notes.txt"}`))
 	if err == nil || !strings.Contains(err.Error(), "not initialized") {
 		t.Fatalf("Execute error = %v, want not initialized", err)
 	}
@@ -326,7 +337,7 @@ func TestExecuteCanceled(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := tr.Execute(ctx, json.RawMessage(bodyForPath("notes.txt")))
+	_, err := tr.execute(ctx, bodyForPath("notes.txt"))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Execute error = %v, want context.Canceled", err)
 	}
@@ -369,7 +380,7 @@ func TestExecuteConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := tr.Execute(context.Background(), json.RawMessage(bodyForPath("notes.txt")))
+			result, err := tr.execute(context.Background(), bodyForPath("notes.txt"))
 			if err != nil {
 				errs <- err
 				return
@@ -395,7 +406,7 @@ func TestRegistryIntegration(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	result, err := registry.Execute(context.Background(), "read_file", json.RawMessage(`{"path":"notes.txt"}`))
+	result, err := registry.Execute(context.Background(), tr.call, "read_file", json.RawMessage(`{"path":"notes.txt"}`))
 	if err != nil {
 		t.Fatalf("Execute error = %v", err)
 	}
@@ -406,11 +417,49 @@ func TestRegistryIntegration(t *testing.T) {
 		t.Fatal("ExecutionTimeMS = nil, want filled by Invoker")
 	}
 
-	result, err = registry.Execute(context.Background(), "read_file", json.RawMessage(`{}`))
+	result, err = registry.Execute(context.Background(), tr.call, "read_file", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("missing path error = %v, want nil", err)
 	}
 	if result.Success || !strings.Contains(result.Error, "missing required parameter") {
 		t.Fatalf("missing path result = %+v", result)
+	}
+}
+
+func TestExecuteMultipleRoots(t *testing.T) {
+	first := t.TempDir()
+	second := t.TempDir()
+	writeTestFile(t, filepath.Join(first, "a.txt"), "A")
+	writeTestFile(t, filepath.Join(second, "b.txt"), "B")
+
+	tr, err := readfile.New(1024)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	call := run.Call{Roots: []string{first, second}}
+	ctx := context.Background()
+
+	result, err := tr.Execute(ctx, call, json.RawMessage(bodyForPath("b.txt")))
+	checkSuccess(t, result, err, "B")
+
+	result, err = tr.Execute(ctx, call, json.RawMessage(bodyForPath(filepath.Join(second, "b.txt"))))
+	checkSuccess(t, result, err, "B")
+
+	outside := t.TempDir()
+	writeTestFile(t, filepath.Join(outside, "s.txt"), "S")
+	result, err = tr.Execute(ctx, call, json.RawMessage(bodyForPath(filepath.Join(outside, "s.txt"))))
+	if err != nil {
+		t.Fatalf("Execute error = %v, want nil", err)
+	}
+	if result.Success || !strings.Contains(result.Error, "escapes allowed_root") {
+		t.Fatalf("result = %+v, want escape failure", result)
+	}
+
+	result, err = tr.Execute(ctx, run.Call{}, json.RawMessage(bodyForPath("a.txt")))
+	if err != nil {
+		t.Fatalf("Execute error = %v, want nil", err)
+	}
+	if result.Success || !strings.Contains(result.Error, "allowed root is required") {
+		t.Fatalf("result = %+v, want missing-root failure", result)
 	}
 }

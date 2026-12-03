@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 )
 
@@ -41,7 +42,7 @@ func TestInvokerAppliesDefaults(t *testing.T) {
 		},
 	}
 
-	result, err := tool.NewInvoker().Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`))
+	result, err := tool.NewInvoker().Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`))
 	if err != nil {
 		t.Fatalf("Invoke error = %v", err)
 	}
@@ -75,7 +76,7 @@ func TestInvokerInvalidArguments(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ft := &fakeTool{def: def}
-			result, err := tool.NewInvoker().Invoke(context.Background(), ft, def, json.RawMessage(tt.body))
+			result, err := tool.NewInvoker().Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(tt.body))
 			if err != nil {
 				t.Fatalf("Invoke error = %v, want nil (model-visible failure)", err)
 			}
@@ -97,11 +98,11 @@ func TestInvokerRateLimit(t *testing.T) {
 	def.Metadata.RateLimit = tool.Ptr(1)
 	ft := &fakeTool{def: def}
 
-	if result, err := invoker.Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`)); err != nil || !result.Success {
+	if result, err := invoker.Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`)); err != nil || !result.Success {
 		t.Fatalf("first call = (%+v, %v), want success", result, err)
 	}
 
-	result, err := invoker.Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`))
+	result, err := invoker.Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`))
 	if err != nil {
 		t.Fatalf("second call error = %v", err)
 	}
@@ -110,7 +111,7 @@ func TestInvokerRateLimit(t *testing.T) {
 	}
 
 	now = now.Add(61 * time.Second)
-	if result, err := invoker.Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`)); err != nil || !result.Success {
+	if result, err := invoker.Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`)); err != nil || !result.Success {
 		t.Fatalf("third call after window = (%+v, %v), want success", result, err)
 	}
 }
@@ -122,14 +123,14 @@ func TestInvokerBudget(t *testing.T) {
 	budget := tool.NewBudget(100)
 	invoker := tool.NewInvoker(tool.WithBudget(budget))
 
-	if result, err := invoker.Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`)); err != nil || !result.Success {
+	if result, err := invoker.Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`)); err != nil || !result.Success {
 		t.Fatalf("first call = (%+v, %v), want success", result, err)
 	}
 	if got := budget.SpentFen(); got != 60 {
 		t.Fatalf("SpentFen() = %d, want 60", got)
 	}
 
-	result, err := invoker.Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`))
+	result, err := invoker.Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`))
 	if err != nil {
 		t.Fatalf("second call error = %v", err)
 	}
@@ -191,7 +192,7 @@ func TestInvokerTimeout(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, err := tool.NewInvoker().Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`))
+	_, err := tool.NewInvoker().Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Invoke error = %v, want deadline exceeded", err)
 	}
@@ -206,7 +207,7 @@ func TestInvokerContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := tool.NewInvoker().Invoke(ctx, ft, def, json.RawMessage(`{"path":"x"}`))
+	_, err := tool.NewInvoker().Invoke(ctx, ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Invoke error = %v, want context.Canceled", err)
 	}
@@ -229,7 +230,7 @@ func TestInvokerInvalidResult(t *testing.T) {
 					return tt.result, nil
 				},
 			}
-			_, err := tool.NewInvoker().Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`))
+			_, err := tool.NewInvoker().Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`))
 			if err == nil || !strings.Contains(err.Error(), "invalid result") {
 				t.Fatalf("Invoke error = %v, want invalid result", err)
 			}
@@ -239,7 +240,7 @@ func TestInvokerInvalidResult(t *testing.T) {
 
 func TestInvokerNilTool(t *testing.T) {
 	var ft tool.Tool
-	_, err := tool.NewInvoker().Invoke(context.Background(), ft, tool.ToolDefinition{}, json.RawMessage(`{}`))
+	_, err := tool.NewInvoker().Invoke(context.Background(), ft, tool.ToolDefinition{}, run.Call{}, json.RawMessage(`{}`))
 	if err == nil || !strings.Contains(err.Error(), "tool is nil") {
 		t.Fatalf("Invoke error = %v, want nil tool", err)
 	}
@@ -253,7 +254,7 @@ func TestInvokerFillsExecutionTime(t *testing.T) {
 			return tool.ToolResult{Success: true, Output: "ok"}, nil
 		},
 	}
-	result, err := tool.NewInvoker().Invoke(context.Background(), ft, def, json.RawMessage(`{"path":"x"}`))
+	result, err := tool.NewInvoker().Invoke(context.Background(), ft, def, run.Call{}, json.RawMessage(`{"path":"x"}`))
 	if err != nil {
 		t.Fatalf("Invoke error = %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"simpleagent/internal/config"
 	"simpleagent/internal/llm"
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 )
 
@@ -52,6 +53,7 @@ func (b *blockingCompleter) Complete(ctx context.Context, _ []llm.Message) (stri
 }
 
 type registryCall struct {
+	call  run.Call
 	name  string
 	input []byte
 }
@@ -67,8 +69,9 @@ func (r *scriptedRegistry) Definitions() []tool.ToolDefinition {
 	return r.defs
 }
 
-func (r *scriptedRegistry) Execute(ctx context.Context, name string, input json.RawMessage) (tool.ToolResult, error) {
+func (r *scriptedRegistry) Execute(ctx context.Context, call run.Call, name string, input json.RawMessage) (tool.ToolResult, error) {
 	r.calls = append(r.calls, registryCall{
+		call:  call,
 		name:  name,
 		input: append([]byte(nil), input...),
 	})

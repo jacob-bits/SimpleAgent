@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 )
 
@@ -138,7 +139,7 @@ func TestRegistryUnknownTool(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	result, err := registry.Execute(context.Background(), "missing", json.RawMessage(`{}`))
+	result, err := registry.Execute(context.Background(), run.Call{}, "missing", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("Execute error = %v, want nil", err)
 	}
@@ -164,7 +165,7 @@ func TestRegistryExecute(t *testing.T) {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 
-	result, err := registry.Execute(context.Background(), "demo", json.RawMessage(`{"path":"x"}`))
+	result, err := registry.Execute(context.Background(), run.Call{}, "demo", json.RawMessage(`{"path":"x"}`))
 	if err != nil {
 		t.Fatalf("Execute error = %v", err)
 	}
@@ -225,7 +226,7 @@ func TestRegistryConcurrentExecute(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			result, err := registry.Execute(context.Background(), "demo", json.RawMessage(`{"path":"x"}`))
+			result, err := registry.Execute(context.Background(), run.Call{}, "demo", json.RawMessage(`{"path":"x"}`))
 			if err != nil {
 				errs <- err
 				return
