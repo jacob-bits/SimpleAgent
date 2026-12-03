@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"simpleagent/internal/config"
 	"simpleagent/internal/runmgr"
 )
@@ -60,7 +62,7 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r.Context())
-	rec, ok := s.deps.Manager.Get(principal.TenantID, r.PathValue("id"))
+	rec, ok := s.deps.Manager.Get(principal.TenantID, chi.URLParam(r, "id"))
 	if !ok {
 		s.writeError(w, r, http.StatusNotFound, "RUN_NOT_FOUND", "run not found", false)
 		return
@@ -94,7 +96,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r.Context())
-	id := r.PathValue("id")
+	id := chi.URLParam(r, "id")
 	if err := s.deps.Manager.Cancel(principal.TenantID, id); err != nil {
 		if errors.Is(err, runmgr.ErrNotCancelable) {
 			s.writeError(w, r, http.StatusConflict, "RUN_TERMINAL", "run is already terminal", false)

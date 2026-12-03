@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"simpleagent/internal/config"
 	"simpleagent/internal/obs"
 	"simpleagent/internal/run"
@@ -36,7 +38,6 @@ type Deps struct {
 // Server implements the Phase 1 HTTP API.
 type Server struct {
 	deps Deps
-	mux  *http.ServeMux
 }
 
 // New validates deps and wires the routes.
@@ -53,36 +54,44 @@ func New(deps Deps) (*Server, error) {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	s := &Server{deps: deps, mux: http.NewServeMux()}
-	s.routes()
-	return s, nil
+	return &Server{deps: deps}, nil
 }
 
 // Handler returns the middleware-wrapped handler.
 func (s *Server) Handler() http.Handler {
-	return requestIDMiddleware(recoverer(s.deps.Logger, accessLog(s.deps.Logger, s.mux)))
+	return requestIDMiddleware(recoverer(s.deps.Logger, accessLog(s.deps.Logger, s.routes())))
 }
 
-func (s *Server) routes() {
-	s.mux.Handle("POST /v1/runs", s.authenticated(withTimeout(s.handleCreateRun)))
-	s.mux.Handle("GET /v1/runs", s.authenticated(withTimeout(s.handleListRuns)))
-	s.mux.Handle("GET /v1/runs/{id}", s.authenticated(withTimeout(s.handleGetRun)))
-	s.mux.Handle("POST /v1/runs/{id}/cancel", s.authenticated(withTimeout(s.handleCancel)))
-	// SSE streams live for the whole run, so it intentionally skips the
-	// per-request timeout.
-	s.mux.Handle("GET /v1/runs/{id}/events", s.authenticated(s.handleEvents))
-	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
-	s.mux.HandleFunc("GET /readyz", s.handleReadyz)
+// routes wires the API surface. chi owns path matching, route groups and
+// per-group middleware; the request-scoped middleware above stays plain
+// net/http because it has to wrap the router rather than one route.
+func (s *Server) routes() http.Handler {
+	r := chi.NewRouter()
+	r.Route("/v1", func(r chi.Router) {
+		// Every /v1 route is authenticated; the group keeps that guarantee in
+		// one place instead of once per route.
+		r.Use(s.authenticated)
+		r.With(withTimeout).Post("/runs", s.handleCreateRun)
+		r.With(withTimeout).Get("/runs", s.handleListRuns)
+		r.With(withTimeout).Get("/runs/{id}", s.handleGetRun)
+		r.With(withTimeout).Post("/runs/{id}/cancel", s.handleCancel)
+		// SSE streams live for the whole run, so it intentionally skips the
+		// per-request timeout.
+		r.Get("/runs/{id}/events", s.handleEvents)
+	})
+	r.Get("/healthz", s.handleHealthz)
+	r.Get("/readyz", s.handleReadyz)
+	return r
 }
 
-func (s *Server) authenticated(next http.HandlerFunc) http.Handler {
+func (s *Server) authenticated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		principal, err := s.deps.Auth.Authenticate(r)
 		if err != nil {
 			s.writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required", false)
 			return
 		}
-		next(w, r.WithContext(withPrincipal(r.Context(), principal)))
+		next.ServeHTTP(w, r.WithContext(withPrincipal(r.Context(), principal)))
 	})
 }
 
@@ -181,12 +190,12 @@ func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-func withTimeout(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+func withTimeout(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 		defer cancel()
-		next(w, r.WithContext(ctx))
-	}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 type statusWriter struct {

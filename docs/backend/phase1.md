@@ -3,6 +3,7 @@
 > 状态：已实施（Phase 1，四个 PR 见 §13）· 日期：2026-12-03
 > 上游：[overview.md](overview.md) §7 Phase 1、[readiness.md](readiness.md)
 > 相关：[p0-design.md](p0-design.md)（P0 前置设计）
+> 后续变更：路由层已于 2026-12-03 从 ServeMux 换成 chi（[stack.md](stack.md) §1 决策 7），本文的路由与中间件描述保留当时的 ServeMux 设计。
 
 ## 0. 决策摘要
 
