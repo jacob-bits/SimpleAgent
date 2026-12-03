@@ -1,0 +1,127 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"simpleagent/internal/config"
+	"simpleagent/internal/runmgr"
+)
+
+func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFrom(r.Context())
+	if !ok {
+		s.writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "authentication required", false)
+		return
+	}
+
+	var req createRunRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		if isMaxBytes(err) {
+			s.writeError(w, r, http.StatusRequestEntityTooLarge, "REQUEST_TOO_LARGE", "request body is too large", false)
+			return
+		}
+		s.writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "invalid JSON body", false)
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		s.writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "unexpected trailing data", false)
+		return
+	}
+
+	input := strings.TrimSpace(req.Input)
+	if input == "" {
+		s.writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "input is required", false)
+		return
+	}
+	if len(input) > config.DefaultMaxInputBytes {
+		s.writeError(w, r, http.StatusRequestEntityTooLarge, "INPUT_TOO_LARGE",
+			"input exceeds the maximum size after trimming whitespace", false)
+		return
+	}
+
+	rec, err := s.deps.Manager.Start(r.Context(), runmgr.Request{
+		TenantID:  principal.TenantID,
+		Principal: principal,
+		Question:  input,
+	})
+	if err != nil {
+		s.writeMappedError(w, r, err)
+		return
+	}
+	s.writeJSON(w, http.StatusAccepted, runToDTO(rec))
+}
+
+func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
+	principal, _ := principalFrom(r.Context())
+	rec, ok := s.deps.Manager.Get(principal.TenantID, r.PathValue("id"))
+	if !ok {
+		s.writeError(w, r, http.StatusNotFound, "RUN_NOT_FOUND", "run not found", false)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, runToDTO(rec))
+}
+
+func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
+	principal, _ := principalFrom(r.Context())
+
+	limit := defaultListLimit
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			s.writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "limit must be a positive integer", false)
+			return
+		}
+		if n > maxListLimit {
+			n = maxListLimit
+		}
+		limit = n
+	}
+
+	records, next := s.deps.Manager.List(principal.TenantID, limit, r.URL.Query().Get("cursor"))
+	items := make([]runDTO, 0, len(records))
+	for _, rec := range records {
+		items = append(items, runToDTO(rec))
+	}
+	s.writeJSON(w, http.StatusOK, listDTO{Items: items, NextCursor: next})
+}
+
+func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
+	principal, _ := principalFrom(r.Context())
+	id := r.PathValue("id")
+	if err := s.deps.Manager.Cancel(principal.TenantID, id); err != nil {
+		if errors.Is(err, runmgr.ErrNotCancelable) {
+			s.writeError(w, r, http.StatusConflict, "RUN_TERMINAL", "run is already terminal", false)
+			return
+		}
+		s.writeMappedError(w, r, err)
+		return
+	}
+	if rec, ok := s.deps.Manager.Get(principal.TenantID, id); ok {
+		s.writeJSON(w, http.StatusAccepted, runToDTO(rec))
+		return
+	}
+	s.writeJSON(w, http.StatusAccepted, map[string]string{"status": "canceling"})
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	mode := "unknown"
+	if reporter, ok := s.deps.Auth.(interface{ Mode() string }); ok {
+		mode = reporter.Mode()
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "mode": mode})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Manager.Draining() {
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+}
