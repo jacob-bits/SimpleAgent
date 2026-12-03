@@ -35,13 +35,8 @@ jobs:
           cache: false
 
       - name: Check formatting
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::以下文件未格式化，请在本地运行 gofmt -w ."
-            echo "$unformatted"
-            exit 1
-          fi
+        # 与本地共用同一条命令，避免两处规则漂移
+        run: make fmt
 
       - name: go vet
         run: go vet ./...
@@ -52,8 +47,8 @@ jobs:
       - name: go test
         run: go test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
 
-      - name: Coverage summary
-        run: go tool cover -func=coverage.out | tail -n 1
+      - name: Coverage gate
+        run: make cover
 
   # 最新稳定版兼容性：与下限分开跑，工具链问题不与代码问题混在一起
   test-stable:

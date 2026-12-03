@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,7 +14,6 @@ import (
 
 	"simpleagent/internal/agent"
 	"simpleagent/internal/api"
-	"simpleagent/internal/obs"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
 )
@@ -76,54 +73,20 @@ func (r *scriptedRunner) RunWith(ctx context.Context, rc agent.RunContext, _ str
 
 func newServer(t *testing.T, runner runmgr.Runner, auth api.Authenticator) (*httptest.Server, *runmgr.Manager) {
 	t.Helper()
-	mgr, err := runmgr.New(runmgr.Config{
+	return newServerWith(t, runmgr.Config{
 		MaxConcurrent: 2,
 		QueueSize:     4,
 		RunTimeout:    5 * time.Second,
 		EventBuffer:   8,
 		SubBuffer:     4,
 		Tenants:       map[string]runmgr.TenantPolicy{"acme": {AllowedRoots: []string{"/srv/acme"}}},
-	}, runner)
-	if err != nil {
-		t.Fatalf("runmgr.New: %v", err)
-	}
-	srv, err := api.New(api.Deps{
-		Manager: mgr,
-		Auth:    auth,
-		Logger:  obs.New(slog.LevelError, io.Discard),
-	})
-	if err != nil {
-		t.Fatalf("api.New: %v", err)
-	}
-	ts := httptest.NewServer(srv.Handler())
-	t.Cleanup(func() {
-		ts.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = mgr.Close(ctx)
-	})
-	return ts, mgr
+	}, runner, auth)
 }
 
 func do(t *testing.T, ts *httptest.Server, method, path, body string) (int, []byte) {
 	t.Helper()
-	req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := ts.Client().Do(req)
-	if err != nil {
-		t.Fatalf("%s %s: %v", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	return resp.StatusCode, data
+	status, _, data := doHeaders(t, ts, method, path, body)
+	return status, data
 }
 
 func decodeRun(t *testing.T, data []byte) map[string]any {

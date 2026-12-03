@@ -57,7 +57,7 @@
 | D3 | 竞态检测 | ✅ | `-race` 已进门禁，实测通过 |
 | D4 | 随机顺序 | ✅ | `-shuffle=on` |
 | D5 | 覆盖率统计 | ✅ | agent 95.4 / config 97.5 / llm 94.8 / cli 93.7 / tool 91.3 / readfile 88.9 / cmd 0% |
-| D6 | 覆盖率阈值 | ❌ | CI 只 `go tool cover \| tail -n 1` 打印，可无限下跌 |
+| D6 | 覆盖率阈值 | ✅ | `make cover`：总覆盖率 ≥ 90%、readfile ≥ 85%，CI 的 Test job 调用 |
 | D7 | fuzz 用例 | ✅ | [FuzzParseStep](../../internal/agent/parser_test.go) |
 | D8 | fuzz 进 CI | ❌ | 只跑 seed corpus，无 `-fuzz`、无定时任务 |
 | D9 | benchmark | ❌ | 0 个 |
@@ -77,7 +77,7 @@
 | E5 | 跨平台验证 | ✅ | linux 测试 + macos/windows build+vet |
 | E6 | lint job | ❌ | 无 |
 | E7 | 安全 job | ❌ | 无 govulncheck / CodeQL / gosec |
-| E8 | 覆盖率门槛或上报 | ❌ | 无 |
+| E8 | 覆盖率门槛或上报 | ✅ | 同 D6：`make cover` 进 CI，低于门槛直接失败 |
 | E9 | 分支保护 / required checks | ✅ | ruleset `protect-main` 自 2026-11-14 生效：禁删/禁强推、只允许 squash、要求 3 项检查（Test / Build macos / Build windows） |
 | E10 | 发布流水线 | ❌ | 无 tag、无 GoReleaser、无 release workflow |
 | E11 | Actions 版本更新 | ❌ | 无 Dependabot 管理 `.github/workflows` |
@@ -125,13 +125,12 @@
 
 ### P1：与 Phase 1 并行
 
-3. 覆盖率阈值（total ≥ 90%，readfile ≥ 85%）写进 CI。
-4. `govulncheck` 进 CI + Dependabot 同时管 gomod 与 actions。
-5. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
+3. `govulncheck` 进 CI + Dependabot 同时管 gomod 与 actions。
+4. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
 
 ### P2：随 Phase 2/3
 
-7. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
+5. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
 
 ### 当前不建议补
 
