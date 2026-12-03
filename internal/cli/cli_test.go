@@ -482,3 +482,16 @@ func TestRunMissingAPIKeyWarning(t *testing.T) {
 		t.Fatalf("stderr = %q, want warning", stderr)
 	}
 }
+
+func TestVersionFlag(t *testing.T) {
+	code, stdout, stderr := runCLI(context.Background(), []string{"-version"}, "")
+	if code != exitOK {
+		t.Fatalf("code = %d, want %d (stderr: %s)", code, exitOK, stderr)
+	}
+	if !strings.HasPrefix(stdout, "agent ") || !strings.Contains(stdout, "commit") {
+		t.Fatalf("stdout = %q, want the build version line", stdout)
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
+	}
+}

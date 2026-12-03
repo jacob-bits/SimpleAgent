@@ -71,6 +71,7 @@ agent [flags] [question]
 | `-timeout` | Agent 总超时（秒） |
 | `-allowed-root` / `-max-file-bytes` | 文件工具边界 |
 | `-verbose` | 输出结构化 trace 到 stderr |
+| `-version` | 输出构建版本（版本号/commit/构建时间）后退出，退出码 0 |
 
 问题来源：
 

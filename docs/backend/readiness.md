@@ -29,7 +29,7 @@
 | A5 | .golangci.yml | ❌ | 根目录不存在（详见 2.3） |
 | A6 | .editorconfig | ❌ | 无；纯 Go 项目影响小 |
 | A7 | LICENSE | ❌ | 无文件；GitHub API 返回 `license: null`；[CONTRIBUTING](../../CONTRIBUTING.md) 自述"尚未声明" |
-| A8 | 版本号 / CHANGELOG | ❌ | 无 `-version` flag、无 ldflags、无 git tag、无 CHANGELOG |
+| A8 | 版本号 / CHANGELOG | ⚠️ | `-version` + ldflags + release workflow 已就绪；首个 tag 未打、CHANGELOG 未建 |
 
 ### 2.2 工具链（3 项：1 ✅ / 2 ⚠️）
 
@@ -79,7 +79,7 @@
 | E7 | 安全 job | ✅ | CI 的 Vulnerability job 跑 govulncheck v1.10.0；CodeQL / gosec 仍未接入 |
 | E8 | 覆盖率门槛或上报 | ✅ | 同 D6：`make cover` 进 CI，低于门槛直接失败 |
 | E9 | 分支保护 / required checks | ✅ | `protect-main` 与 `protect-dev` 都生效：禁删/禁强推/线性历史/只允许 squash，要求 6 项检查（Test / Test (stable) / Lint / Vulnerability / Build macos / Build windows） |
-| E10 | 发布流水线 | ❌ | 无 tag、无 GoReleaser、无 release workflow |
+| E10 | 发布流水线 | ✅ | [release.yml](../../.github/workflows/release.yml)：tag `v*` 触发，6 平台归档 + checksums + GitHub Release；零外部工具（`make dist` + `gh`） |
 | E11 | Actions 版本更新 | ✅ | `.github/dependabot.yml` 管 `gomod` 与 `github-actions`，每周检查、目标分支 `dev` |
 | E12 | 依赖缓存 | ✅ | `cache: false` 与零依赖匹配（引入依赖后需改） |
 | E13 | `go mod tidy` 校验 | ❌ | 无；零依赖期无影响，引入首个依赖后必须有 |
@@ -125,11 +125,10 @@
 
 ### P1：与 Phase 1 并行
 
-3. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
 
 ### P2：随 Phase 2/3
 
-4. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
+3. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
 
 ### 当前不建议补
 

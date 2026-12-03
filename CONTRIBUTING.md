@@ -176,3 +176,10 @@ git config --local core.hooksPath .githooks
 ## 许可证
 
 本仓库采用 [MIT](LICENSE) 许可证。
+
+## 发版
+
+1. `dev` → `main` 的发布 PR 合并后，在 `main` 上打 tag：`git tag v0.1.0 && git push origin v0.1.0`。
+2. tag 触发 [`release.yml`](.github/workflows/release.yml)：用最新稳定 Go 构建 6 个平台的 `agent` / `server` 归档，附 `checksums.txt`，并自动生成 release notes。
+3. 版本号来自 tag（本地 `go build` 打印 `dev`）；带 `-` 的 tag（如 `v0.2.0-rc1`）标为 prerelease。
+
