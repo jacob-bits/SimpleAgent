@@ -90,13 +90,14 @@ func TestRunWithToolAllowlist(t *testing.T) {
 }
 
 func TestRunWithEventsOverride(t *testing.T) {
-	a, _, _ := newRunWithAgent(t, []string{finalAnswer}, nil, WithTrace(func(TraceEvent) {
+	a, _, _ := newRunWithAgent(t, []string{finalAnswer}, nil, WithTrace(func(Event) {
 		t.Error("agent-level trace used despite per-run Events")
 	}))
 
-	var events []TraceEvent
+	var events []Event
 	result, err := a.RunWith(context.Background(), RunContext{
-		Events: func(event TraceEvent) { events = append(events, event) },
+		Context: run.Context{RunID: "run-42"},
+		Events:  func(event Event) { events = append(events, event) },
 	}, "question")
 	if err != nil {
 		t.Fatalf("RunWith error = %v", err)
@@ -107,8 +108,8 @@ func TestRunWithEventsOverride(t *testing.T) {
 	if len(events) == 0 {
 		t.Fatal("events = 0, want at least a stop event")
 	}
-	if last := events[len(events)-1]; last.Kind != TraceStop || last.StopReason != StopFinalAnswer {
-		t.Fatalf("last event = %+v, want stop/final_answer", last)
+	if last := events[len(events)-1]; last.Kind != EventStop || last.StopReason != StopFinalAnswer || last.RunID != "run-42" {
+		t.Fatalf("last event = %+v, want stop/final_answer for run-42", last)
 	}
 }
 

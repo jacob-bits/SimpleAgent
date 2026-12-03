@@ -45,7 +45,8 @@ type Agent struct {
 	llm          Completer
 	tools        tool.Registry
 	systemPrompt string
-	trace        TraceFunc
+	trace        EventSink
+	runID        string
 }
 
 // Option customizes an Agent.
@@ -163,6 +164,8 @@ func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (
 	if parent == nil {
 		return Result{}, errors.New("agent: nil context")
 	}
+	a.runID = rc.RunID
+	a.runID = rc.RunID
 	if rc.Events != nil {
 		a.trace = rc.Events
 	}
@@ -307,8 +310,8 @@ func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (
 }
 
 func (a *Agent) finish(result Result, err error) (Result, error) {
-	a.emit(TraceEvent{
-		Kind:       TraceStop,
+	a.emit(Event{
+		Kind:       EventStop,
 		Step:       result.Steps,
 		StopReason: result.Reason,
 		Err:        err,
@@ -316,15 +319,18 @@ func (a *Agent) finish(result Result, err error) (Result, error) {
 	return result, err
 }
 
-func (a *Agent) emit(event TraceEvent) {
+func (a *Agent) emit(event Event) {
+	if event.RunID == "" {
+		event.RunID = a.runID
+	}
 	if a.trace != nil {
 		a.trace(event)
 	}
 }
 
 func (a *Agent) traceStep(step int, st Step) {
-	a.emit(TraceEvent{
-		Kind:        TraceStep,
+	a.emit(Event{
+		Kind:        EventStep,
 		Step:        step,
 		Thought:     truncateRunes(st.Thought, traceThoughtRunes),
 		Action:      st.Action,
@@ -334,8 +340,8 @@ func (a *Agent) traceStep(step int, st Step) {
 }
 
 func (a *Agent) traceTool(step int, action, status, body string) {
-	a.emit(TraceEvent{
-		Kind:        TraceTool,
+	a.emit(Event{
+		Kind:        EventTool,
 		Step:        step,
 		Action:      action,
 		Status:      status,
@@ -344,8 +350,8 @@ func (a *Agent) traceTool(step int, action, status, body string) {
 }
 
 func (a *Agent) traceControl(step int, control string) {
-	a.emit(TraceEvent{
-		Kind:    TraceControl,
+	a.emit(Event{
+		Kind:    EventControl,
 		Step:    step,
 		Control: truncateRunes(control, traceControlRunes),
 	})

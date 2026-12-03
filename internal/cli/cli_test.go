@@ -278,9 +278,10 @@ func TestRunVerboseTrace(t *testing.T) {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	for _, want := range []string{
-		"trace step=1",
-		"trace tool step=1",
-		"trace stop reason=final_answer",
+		"trace run=",
+		"step=1",
+		"tool step=1",
+		"stop reason=final_answer",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("stderr missing %q: %s", want, stderr)

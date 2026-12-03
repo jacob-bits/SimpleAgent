@@ -8,5 +8,5 @@ type RunContext struct {
 	run.Context
 	// Events receives this run's trace events. A nil sink falls back to the
 	// Agent-level trace configured with WithTrace.
-	Events TraceFunc
+	Events EventSink
 }

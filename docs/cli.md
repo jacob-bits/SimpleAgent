@@ -89,7 +89,7 @@ cmd/agent/
 
 internal/cli/
 ├── cli.go               # Run、flag、配置覆盖、依赖装配、输出
-├── trace.go             # TraceEvent -> stderr 文本
+├── trace.go             # Event -> stderr 文本
 └── cli_test.go          # 单元测试 + httptest 端到端
 
 examples/
@@ -499,20 +499,21 @@ LLM 构造不做网络请求；API Key 为空只在启动成功后给出 warning
 
 ### 8.1 启用条件
 
-- 最终 `cfg.Agent.Verbose == true` 时，构造 `agent.WithTrace(newTraceFunc(stderr))`。
+- 最终 `cfg.Agent.Verbose == true` 时，构造 `agent.WithTrace(newEventSink(stderr))`。
 - `-verbose=false` 或配置 false：不传 trace，Agent 没有 trace 开销。
 - CLI 不读取环境变量单独开启 trace。
 
 ### 8.2 行格式
 
 ~~~text
-trace step=1 thought="read the file" action="read_file" input="{\"path\":\"examples/notes.txt\"}" final=false
-trace tool step=1 action="read_file" status=ok observation="{\"output\":\"...\"}"
-trace step=2 thought="done" action="" input="" final=true
-trace stop reason=final_answer steps=2
+trace run=9f2c41d0 step=1 thought="read the file" action="read_file" input="{\"path\":\"examples/notes.txt\"}" final=false
+trace run=9f2c41d0 tool step=1 action="read_file" status=ok observation="{\"output\":\"...\"}"
+trace run=9f2c41d0 step=2 thought="done" action="" input="" final=true
+trace run=9f2c41d0 stop reason=final_answer steps=2
 ~~~
 
-- 每个 `TraceEvent` 一行。
+- 每个 `Event` 一行。
+- `run=` 是本次运行的随机 id（128 位，CLI 每次启动生成一次），同一运行的所有事件共享同一个值；为空时省略该字段。
 - 字符串字段用 `%q`，避免换行、控制字符和 ANSI 序列破坏日志。
 - `status` 只输出 `ok`/`error`，不加引号。
 - `trace stop` 的错误用 `error=%q` 输出。
@@ -521,12 +522,12 @@ trace stop reason=final_answer steps=2
 
 ### 8.3 事件映射
 
-| TraceKind | 输出 |
+| EventKind | 输出 |
 |---|---|
-| `step` | `trace step=... thought=... action=... input=... final=...` |
-| `tool` | `trace tool step=... action=... status=... observation=...` |
-| `control` | `trace control step=... text=...` |
-| `stop` | `trace stop reason=... steps=... [error=...]` |
+| `step` | `trace run=... step=... thought=... action=... input=... final=...` |
+| `tool` | `trace run=... tool step=... action=... status=... observation=...` |
+| `control` | `trace run=... control step=... text=...` |
+| `stop` | `trace run=... stop reason=... steps=... [error=...]` |
 
 ## 9. 错误与退出码
 
@@ -698,7 +699,7 @@ README 至少包含：
 7. 不使用 `-api-key`；空 Key 允许启动，但输出一次 warning；401 为运行错误。
 8. verbose 由最终 `agent.verbose` 决定；关闭时不安装 trace。
 9. 成功答案写 stdout，trace/warning/错误写 stderr。
-10. trace 使用现有 `TraceEvent`，不做二次展开。
+10. trace 使用现有 `Event`，不做二次展开。
 11. 测试使用 `httptest` + `t.TempDir()`，不依赖外网。
 12. 问题来源优先级：位置参数 > 非终端 stdin > usage 错误；stdin 上限 64 KiB；终端 stdin 不阻塞。
 13. 不提供 shell completion、man page 或交互式 REPL。
