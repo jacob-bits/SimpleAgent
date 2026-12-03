@@ -1,13 +1,13 @@
 package agent
 
-// TraceKind identifies one structured Agent trace event.
-type TraceKind string
+// EventKind identifies one structured Agent trace event.
+type EventKind string
 
 const (
-	TraceStep    TraceKind = "step"
-	TraceTool    TraceKind = "tool"
-	TraceControl TraceKind = "control"
-	TraceStop    TraceKind = "stop"
+	EventStep    EventKind = "step"
+	EventTool    EventKind = "tool"
+	EventControl EventKind = "control"
+	EventStop    EventKind = "stop"
 )
 
 const (
@@ -17,11 +17,14 @@ const (
 	traceControlRunes     = 256
 )
 
-// TraceEvent is a structured, already-truncated trace record.
+// Event is a structured, already-truncated trace record.
 //
-// Err is non-nil only for TraceStop events that end the run with an error.
-type TraceEvent struct {
-	Kind        TraceKind
+// Err is non-nil only for EventStop events that end the run with an error.
+type Event struct {
+	// RunID identifies the run that emitted the event. Empty when the Agent
+	// runs without a RunContext.
+	RunID       string
+	Kind        EventKind
 	Step        int
 	Thought     string
 	Action      string
@@ -34,13 +37,13 @@ type TraceEvent struct {
 	Err         error
 }
 
-// TraceFunc consumes one trace event. The CLI may format it to stderr when
+// EventSink consumes one trace event. The CLI may format it to stderr when
 // agent.verbose is enabled. Implementations must be concurrency-safe if the
 // same Agent is used from multiple goroutines.
-type TraceFunc func(TraceEvent)
+type EventSink func(Event)
 
 // WithTrace installs a trace sink. A nil function disables tracing.
-func WithTrace(fn TraceFunc) Option {
+func WithTrace(fn EventSink) Option {
 	return func(a *Agent) {
 		a.trace = fn
 	}

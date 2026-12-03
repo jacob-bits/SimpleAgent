@@ -259,14 +259,14 @@ func TestRunObservationJSONEscaping(t *testing.T) {
 	}
 }
 
-func TestRunTraceEvents(t *testing.T) {
-	var events []TraceEvent
+func TestRunEvents(t *testing.T) {
+	var events []Event
 	completer := &scriptedCompleter{responses: []string{readAction, finalAnswer}}
 	registry := &scriptedRegistry{
 		defs:    []tool.ToolDefinition{testDefinition()},
 		results: []tool.ToolResult{{Success: true, Output: "content"}},
 	}
-	agent := newTestAgent(t, testConfig(), completer, registry, WithTrace(func(event TraceEvent) {
+	agent := newTestAgent(t, testConfig(), completer, registry, WithTrace(func(event Event) {
 		events = append(events, event)
 	}))
 
@@ -280,7 +280,7 @@ func TestRunTraceEvents(t *testing.T) {
 	if len(events) != 4 {
 		t.Fatalf("trace events = %+v, want 4", events)
 	}
-	kinds := []TraceKind{TraceStep, TraceTool, TraceStep, TraceStop}
+	kinds := []EventKind{EventStep, EventTool, EventStep, EventStop}
 	for i, kind := range kinds {
 		if events[i].Kind != kind {
 			t.Fatalf("event[%d].Kind = %q, want %q", i, events[i].Kind, kind)
@@ -301,13 +301,13 @@ func TestRunTraceEvents(t *testing.T) {
 	}
 }
 
-func TestRunTraceControl(t *testing.T) {
+func TestRunEventControl(t *testing.T) {
 	cfg := testConfig()
 	cfg.MinSteps = 2
-	var events []TraceEvent
+	var events []Event
 	completer := &scriptedCompleter{responses: []string{finalAnswer, finalAnswer}}
 	registry := &scriptedRegistry{defs: []tool.ToolDefinition{testDefinition()}}
-	agent := newTestAgent(t, cfg, completer, registry, WithTrace(func(event TraceEvent) {
+	agent := newTestAgent(t, cfg, completer, registry, WithTrace(func(event Event) {
 		events = append(events, event)
 	}))
 
@@ -316,7 +316,7 @@ func TestRunTraceControl(t *testing.T) {
 	}
 	found := false
 	for _, event := range events {
-		if event.Kind == TraceControl {
+		if event.Kind == EventControl {
 			found = true
 			if event.Step != 1 || !strings.Contains(event.Control, "至少完成 2 轮") {
 				t.Fatalf("control trace = %+v", event)
@@ -324,7 +324,7 @@ func TestRunTraceControl(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("trace events = %+v, want TraceControl", events)
+		t.Fatalf("trace events = %+v, want EventControl", events)
 	}
 }
 

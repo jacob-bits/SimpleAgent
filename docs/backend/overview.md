@@ -11,7 +11,7 @@
 
 从"函数"到"服务"，缺的不是 HTTP 框架，而是三个中心：
 
-1. **运行上下文**——现在所有可配置项（root、模型、预算、工具集、system prompt）都在构造期绑定到进程；
+1. **运行上下文**——模型、预算、工具集、system prompt 仍绑定在构造期；root 已随 `run.Call` 下移到调用期；
 2. **运行状态与事件日志**——现在 messages 是 Run 内的局部切片，trace 是截断后写 stderr 的字符串，进程退出即丢失；
 3. **执行边界**——工具的沙箱、认证、审批目前只是注册期三个 bool，没有任何运行时实现。
 
@@ -26,17 +26,17 @@ HTTP、数据库、指标是围绕这三者的管线。**先加 HTTP 而不先�
 | 类别 | 内容 |
 |---|---|
 | 已经可用 | 配置加载与校验、ReAct 循环与 7 类终止守卫、工具契约与参数校验、read_file 边界、CLI 与退出码、httptest 端到端、CI（race/shuffle/gofmt/vet）、parser fuzz |
-| 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`TraceEvent`（截断、无 run id）、`Usage`（LLM 层有，Agent 层丢弃） |
+| 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`Event`（截断；只有 run id，无 seq/时间戳/持久化）、`Usage`（LLM 层有，Agent 层丢弃） |
 | 只有设计稿 | MCP 客户端（docs/mcp.md）、LLM 重试/流式、人工审批 |
 | 完全缺失 | HTTP/API 契约、会话与运行状态、持久化、认证授权、多租户、队列与背压、结构化日志/指标/追踪、部署物、评测体系 |
 
 关键代码事实（后文反复引用）：
 
 - `agent.New` 一次性绑定 `cfg`、`registry`、`systemPrompt`，`Agent` 无 run 级状态（agent.go:93-109）。
-- `readfile.New` 在构造期解析并锁定唯一 `AllowedRoot`，一个进程只能服务一个根目录（readfile.go:51-73）。
+- `readfile.New` 不再绑定根目录：根目录随 `run.Call` 在调用期传入，一个实例可服务多个根（readfile.go）。
 - `Invoker` 的限流窗口以工具名为 key，`Budget` 由 Invoker 持有，都是进程级（invoker.go:17-22, 78-86）。
 - `llm.Complete` 丢掉 `CompleteResult` 的 usage/finish_reason，Agent 无法做 token 账本（client.go:99-105）。
-- `TraceEvent` 对 thought/observation 做 200/256 rune 截断，是**调试信号**，不能充当审计记录（trace.go:13-35）。
+- `Event` 对 thought/observation 做 200/256 rune 截断，是**调试信号**，不能充当审计记录（trace.go:13-35）。
 - `main` 用 signal 直接 cancel context：CLI 正确，服务端会把进行中的 Run 打断且不落状态（main.go:13-21）。
 
 ## 2. 三个缺失的中心
@@ -88,7 +88,7 @@ queued -> running -> (waiting_approval | waiting_tool) -> succeeded
 
 - `run_events(run_id, seq, type, ts, payload)` 只追加，`seq` 每 Run 单调递增；
 - 状态迁移与事件追加在**同一个事务**里，事件流是唯一的真相源，`runs` 表只是当前状态的物化视图；
-- 事件类型直接继承现有 TraceKind（step/tool/control/stop）并扩展：`run.started`、`llm.requested`、`llm.completed`、`approval.requested`、`run.finished`；
+- 事件类型直接继承现有 EventKind（step/tool/control/stop）并扩展：`run.started`、`llm.requested`、`llm.completed`、`approval.requested`、`run.finished`；
 - 流式客户端用 `Last-Event-ID` 断线重连，从任意 seq 回放，不需要额外的"会话恢复"设计。
 
 ### 2.3 执行边界：从"声明"到"强制"
@@ -313,7 +313,7 @@ GET  /healthz  /readyz  /metrics
 
 "业务失败不是传输失败"是这张表里最容易做错的一行。
 
-事件类型（继承并扩展现有 TraceKind）：
+事件类型（继承并扩展现有 EventKind）：
 
 ```text
 run.queued | run.started | step.started | llm.requested | llm.completed
@@ -325,8 +325,8 @@ run.finished | run.canceled
 
 ### Phase 0 — 立缝（无行为变化，3~5 天）
 
-- `RunContext/RunSpec` 从 Agent/readfile 构造期移到 Run 调用期；
-- `TraceEvent` 升级为 `Event{run_id, seq, ts, type, data}` + `EventSink`（stderr sink 保持 CLI 不变）；
+- `RunContext/RunSpec` 从 Agent/readfile 构造期移到 Run 调用期（已完成）；
+- 事件模型扩展为 `Event{run_id, seq, ts, type, data}` + `EventSink`（run id 已就位，缺 seq/ts；stderr sink 保持 CLI 不变）；
 - Agent 接收并按 Run 累计 `Usage`，`Result` 增加 usage/cost/duration；
 - 现有测试不改断言全绿，CLI 输出逐字节不变。
 

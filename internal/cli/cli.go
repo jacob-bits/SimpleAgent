@@ -107,7 +107,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 	agentOptions := make([]agent.Option, 0, 1)
 	if cfg.Agent.Verbose {
-		agentOptions = append(agentOptions, agent.WithTrace(newTraceFunc(stderr)))
+		agentOptions = append(agentOptions, agent.WithTrace(newEventSink(stderr)))
 	}
 	runner, err := agent.New(cfg.Agent, client, registry, agentOptions...)
 	if err != nil {

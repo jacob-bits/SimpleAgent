@@ -183,27 +183,31 @@ func TestWarnMissingAPIKey(t *testing.T) {
 
 func TestTraceFormat(t *testing.T) {
 	var b strings.Builder
-	writeTrace(&b, agent.TraceEvent{
-		Kind:        agent.TraceStep,
+	writeTrace(&b, agent.Event{
+		RunID:       "run-1",
+		Kind:        agent.EventStep,
 		Step:        1,
 		Thought:     "line1\nline2",
 		Action:      "read_file",
 		ActionInput: `{"path":"notes.txt"}`,
 	})
-	writeTrace(&b, agent.TraceEvent{
-		Kind:        agent.TraceTool,
+	writeTrace(&b, agent.Event{
+		RunID:       "run-1",
+		Kind:        agent.EventTool,
 		Step:        1,
 		Action:      "read_file",
 		Status:      "ok",
 		Observation: `{"output":"content"}`,
 	})
-	writeTrace(&b, agent.TraceEvent{
-		Kind:    agent.TraceControl,
+	writeTrace(&b, agent.Event{
+		RunID:   "run-1",
+		Kind:    agent.EventControl,
 		Step:    1,
 		Control: `<control>continue</control>`,
 	})
-	writeTrace(&b, agent.TraceEvent{
-		Kind:       agent.TraceStop,
+	writeTrace(&b, agent.Event{
+		RunID:      "run-1",
+		Kind:       agent.EventStop,
 		Step:       2,
 		StopReason: agent.StopMaxSteps,
 		Err:        errors.New("boom\nline"),
@@ -213,17 +217,17 @@ func TestTraceFormat(t *testing.T) {
 	if len(lines) != 4 {
 		t.Fatalf("trace lines = %+v", lines)
 	}
-	if !strings.Contains(lines[0], "trace step=1") ||
+	if !strings.Contains(lines[0], "trace run=run-1 step=1") ||
 		!strings.Contains(lines[0], `thought="line1\nline2"`) {
 		t.Fatalf("step trace = %q", lines[0])
 	}
-	if !strings.Contains(lines[1], "trace tool step=1") || !strings.Contains(lines[1], "status=ok") {
+	if !strings.Contains(lines[1], "trace run=run-1 tool step=1") || !strings.Contains(lines[1], "status=ok") {
 		t.Fatalf("tool trace = %q", lines[1])
 	}
-	if !strings.Contains(lines[2], "trace control step=1") {
+	if !strings.Contains(lines[2], "trace run=run-1 control step=1") {
 		t.Fatalf("control trace = %q", lines[2])
 	}
-	if !strings.Contains(lines[3], "trace stop reason=max_steps steps=2") ||
+	if !strings.Contains(lines[3], "trace run=run-1 stop reason=max_steps steps=2") ||
 		!strings.Contains(lines[3], `error="boom line"`) {
 		t.Fatalf("stop trace = %q", lines[3])
 	}
