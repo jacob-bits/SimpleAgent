@@ -256,7 +256,7 @@ mux.HandleFunc("GET /healthz", s.handleHealthz)
 mux.HandleFunc("GET /readyz", s.handleReadyz)
 ```
 
-中间件（自写，约 40 行）：`chain(h, requestID, recoverer, accessLog, timeout, auth)`。
+中间件（自写）：全局 requestID / recover / accessLog；`/v1` 路由加 auth；除 SSE 外的业务路由加 30s 请求超时（SSE 需要活到运行结束，刻意豁免）。
 
 DTO 与 SSE：`runDTO`、`errorInfo`、`eventDTO`、`writeSSE`；`eventDTO` 独立定义，不直接序列化 `agent.Event`（其 `Err error` 会序列化成 `{}`）。
 
