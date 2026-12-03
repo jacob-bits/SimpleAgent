@@ -80,6 +80,49 @@ agent [flags] [question]
 
 完整 flag、退出码和 trace 格式见 [docs/cli.md](docs/cli.md)。
 
+## HTTP 服务（Phase 1）
+
+同一个配置文件的 `server` 段同时驱动 `cmd/server`：
+
+~~~bash
+go run ./cmd/server -config config.example.json
+~~~
+
+默认监听 `127.0.0.1:8080`，可用 `-addr` 覆盖。没有配置 API Key 时，服务只监听回环地址，以 **dev-local** 模式运行：注入保留租户 `local`，只放行 `tools.allowed_root`，并在启动日志里打一条 warning。此时 `server.tenants` 会被忽略。
+
+对外提供服务需要显式配置租户根目录，再通过 `server.api_keys_env` 指向的环境变量提供 Key：
+
+~~~json
+"server": {
+  "addr": "0.0.0.0:8080",
+  "tenants": {
+    "acme": { "allowed_roots": ["/srv/acme/docs"] }
+  }
+}
+~~~
+
+~~~bash
+export SIMPLEAGENT_API_KEYS="acme:secret"   # tenant:secret[,tenant:secret]
+go run ./cmd/server -config config.json
+~~~
+
+一次调用的往返：
+
+~~~bash
+# 创建运行：202 + run id
+curl -sS -H "Authorization: Bearer secret" -H "Content-Type: application/json" \
+  -d '{"input":"根据 notes.txt，项目代号是什么？"}' http://127.0.0.1:8080/v1/runs
+
+# 轮询终态（或取消）
+curl -sS -H "Authorization: Bearer secret" http://127.0.0.1:8080/v1/runs/<id>
+curl -sS -X POST -H "Authorization: Bearer secret" http://127.0.0.1:8080/v1/runs/<id>/cancel
+
+# 事件流：支持 Last-Event-ID 断点续传
+curl -sS -N -H "Authorization: Bearer secret" http://127.0.0.1:8080/v1/runs/<id>/events
+~~~
+
+dev-local 模式下去掉 `Authorization` 头即可。端点、字段与错误码以 [internal/api](internal/api/) 为准；设计见 [docs/backend/phase1.md](docs/backend/phase1.md)。退出码：`0` 干净退出、`1` 服务或停机失败、`2` flag/配置/启动失败。
+
 ## 退出码
 
 | 码 | 含义 |
@@ -97,6 +140,7 @@ go test ./...
 go test -race ./...
 go test ./internal/cli -cover
 go build ./cmd/agent
+go build ./cmd/server
 ~~~
 
 当前测试包含：
@@ -109,10 +153,16 @@ go build ./cmd/agent
 
 ~~~text
 cmd/agent/          CLI 入口
+cmd/server/         HTTP 服务入口
 internal/agent/     ReAct Loop、Parser、Prompt、Observation、Trace
+internal/api/       HTTP 路由、中间件、DTO、错误映射、SSE
+internal/app/       CLI 与 server 共享的装配
 internal/cli/       flag、配置覆盖、stdin、退出码、trace 格式化
 internal/config/    配置默认值、JSON 加载与校验
 internal/llm/       OpenAI 兼容客户端
+internal/obs/       slog JSON 日志与 request/run id
+internal/run/       run 标识、Principal、Spec、State
+internal/runmgr/    准入、执行、事件扇出、取消、停机
 internal/tool/      工具定义、Registry、Invoker
 internal/tool/readfile/
 docs/               详细设计
@@ -122,11 +172,12 @@ examples/           演示文本
 ## 已知限制
 
 - 只支持只读工具；不做文件写入、Shell、浏览器访问。
-- 不支持流式输出、断点恢复、上下文自动压缩。
+- 不支持 token 级流式输出：HTTP 服务的 SSE 只转发步骤事件，不转发 token。
+- 不支持断点恢复、上下文自动压缩；运行态全在内存，重启即丢失。
 - 单步只支持一个工具调用。
-- 历史预算按 UTF-8 字节计，不是精确 token 预算；不记录 token usage。
+- 历史预算按 UTF-8 字节计，不是精确 token 预算；token 用量只在 Agent 内累计，尚未通过 HTTP API 暴露。
 - 工具超时依赖 context 协作，无法强杀忽略 context 的阻塞实现。
-- 认证、审批、沙箱执行器目前只有注册期 fail-closed 门控，尚未提供真实运行时服务。
+- 认证只有静态 Key 与 dev-local 两模式；审批与沙箱执行器仍只有注册期 fail-closed 门控。
 - LLM 失败不自动重试；解析失败不自动修复。
 - MCP 客户端目前只有设计文档（[docs/mcp.md](docs/mcp.md)），尚未实现；当前版本仍只内置只读 `read_file`。
 
