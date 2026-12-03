@@ -35,9 +35,9 @@
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
-| B1 | go.mod 版本声明 | ✅ | `go 1.22`，与 README 的 "Go 1.22+" 一致 |
-| B2 | 本地与 CI 工具链一致 | ⚠️ | 本机 1.27.3，CI 按 go.mod 装 1.22.x；本地 vet 通过不等于 CI 通过 |
-| B3 | 新版本兼容性验证 | ⚠️ | 承诺 "1.22+"，但 CI 只测 1.22，没有版本矩阵 |
+| B1 | go.mod 版本声明 | ✅ | `go 1.25.0`，与 README 的 "Go 1.25+" 一致；下限公式见 [ADR-0006](../adr/0006-go-version-policy.md) |
+| B2 | 本地与 CI 工具链一致 | ✅ | 下限由 `go.mod` 决定，CI 的 `Test` job 按它安装；本地任意 ≥ 下限的 Go 都可，CI 两端都有覆盖 |
+| B3 | 新版本兼容性验证 | ✅ | CI 双档：`Test` 跑下限，`Test (stable)` 跑最新稳定版 |
 
 ### 2.3 代码质量门禁（4 项：2 ✅ / 2 ❌）
 
@@ -128,7 +128,6 @@
 3. 覆盖率阈值（total ≥ 90%，readfile ≥ 85%）写进 CI。
 4. `govulncheck` 进 CI + Dependabot 同时管 gomod 与 actions。
 5. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
-6. 定 go.mod 版本策略：留 1.22 还是升 1.24+（可解锁 `os.Root`，正好补 readfile 的 TOCTOU）。
 
 ### P2：随 Phase 2/3
 

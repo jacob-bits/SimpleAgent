@@ -25,7 +25,7 @@
 
 | 项 | 状态 | 选型 / 说明 |
 |---|---|---|
-| 运行时 | 已落地 | Go 1.22、单二进制、零外部模块；[go.mod](../../go.mod#L3) 无 `require` |
+| 运行时 | 已落地 | Go 1.25（可构建下限，见 [ADR-0006](../adr/0006-go-version-policy.md)）、单二进制、零外部模块；[go.mod](../../go.mod#L3) 无 `require` |
 | HTTP 路由 | 已落地 | `net/http` + Go 1.22 `ServeMux`；不引 chi/Web 框架；chi 仍只在 Phase 2 评估（[phase1.md](phase1.md#L11)） |
 | 并发与背压 | 已落地 | 默认 4 worker、32 排队；满则 429，不无限堆积（[config.go](../../internal/config/config.go#L125)、[runmgr.go](../../internal/runmgr/runmgr.go#L141)） |
 | 流式输出 | 已落地 | step 级 SSE；每 run 环形 256、订阅者 64；慢订阅断开，`Last-Event-ID` 重放（[phase1.md](phase1.md#L382)） |
