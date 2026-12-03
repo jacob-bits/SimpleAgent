@@ -374,18 +374,18 @@ run.finished | run.canceled
 
 **验收**：发布门槛包含任务成功率、平均步数、P95 延迟、单 Run 成本四项回归。
 
-## 8. 必须先定的六个决策
+## 8. 关键决策（2026-12-03 部分已定）
 
-| 决策 | 选项 | 影响 |
+| 决策 | 选项 / 结论 | 影响 |
 |---|---|---|
 | 单租户内部服务 / 多租户 | 多租户要引入 tenant 维度、配额、隔离、审计 | 决定 §3.6 是否 P0 |
 | 同步 HTTP / 异步 Run + SSE | 8 步长任务基本只能异步 | 决定 RunManager 与队列 |
 | 工具执行边界 | 进程内 / 子进程 / 容器 / 远程 | 决定 Executor 与凭据模型 |
-| 依赖政策 | 按 [dependency_policy.md](../dependency_policy.md) 逐项取舍；本表候选都要先登记 | DB 驱动、OTel、Prometheus 是首批会撞线的候选 |
+| 依赖方向 | **已定（2026-12-03）**：Postgres、Prometheus SDK、OpenTelemetry | 按 [dependency_policy.md](../dependency_policy.md) 登记；模块/版本见 [stack.md](stack.md) §6 |
 | 主协议 | 提示词 JSON 继续为主 / 原生 tool calling 为主 | 决定 parser 的命运与失败率 |
-| 存储 | Postgres 单库（推荐起步）/ 加 Redis | 决定队列与限流实现 |
+| 存储 | **已定（2026-12-03）：Postgres 单库，不加 Redis** | 队列用 `SKIP LOCKED`；跨副本限流仍待解 |
 
-建议：先在 ADR 里把前三个定下来，其余可以边做边定。
+已定项见 [stack.md](stack.md) §1；其余边做边定。
 
 ## 9. 不该做的事
 

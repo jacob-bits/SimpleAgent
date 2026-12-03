@@ -345,7 +345,7 @@ func BuildAgent(cfg *config.Config, roots []string, opts ...agent.Option) (*agen
 | `simpleagent_http_request_duration_seconds` | histogram | accessLog 中间件 |
 | `simpleagent_llm_tokens_total{kind}` | counter | Agent 汇总 Usage 后（Phase 2 包装 Completer） |
 
-Phase 2 落地方式：`internal/obs` 增加极简 exposer（`text/plain; version=0.0.4`），不引 Prometheus SDK；直方图用固定桶。Phase 1 只在上述位置保留调用点或 TODO。
+Phase 2 落地方式：采用 Prometheus SDK 暴露 `/metrics`（2026-12-03 决策，见 [stack.md](stack.md) §5）；指标清单不变，直方图桶按 SDK 配置。Phase 1 仍不实现 `/metrics`，只保留调用点或 TODO。
 
 ## 9. 现有代码修改点
 

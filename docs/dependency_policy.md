@@ -73,9 +73,9 @@
 
 `golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 仍是开发机工具，接入 CI 时按同样流程登记。
 
-### 4.3 待评估方向
+### 4.3 已决策方向（提案待登记）
 
-数据库驱动、OpenTelemetry、Prometheus SDK 是后续后端化最先撞线的三处。列在这里只表示"会撞线"，不构成提案；引入前各自按 §3 走一遍。
+Postgres（单库，驱动待定）、Prometheus SDK、OpenTelemetry、OIDC（Phase 2）已由 2026-12-03 的[选型清单](backend/stack.md)决策采用，但**尚未登记为提案**。具体模块、版本、许可、依赖树与构建影响在各自提案中补齐；登记并经维护者确认前，不写 `go.mod`、不进代码。
 
 ## 5. 验证
 
