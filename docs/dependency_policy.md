@@ -70,8 +70,9 @@
 | `actions/setup-go` | `v7` | CI 安装 Go（版本读 `go.mod`） | `adopted` |
 | `golangci-lint` | `v2.15.0` | 本地与 CI 静态检查 | `adopted` |
 | `golangci/golangci-lint-action` | `v9` | CI 运行 golangci-lint | `adopted` |
+| `govulncheck` | `v1.10.0` | 依赖与标准库漏洞扫描（CI 的 Vulnerability job） | `adopted` |
 
-`golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 仍是开发机工具，接入 CI 时按同样流程登记。
+`golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 由 CI 用 `go install golang.org/x/vuln/cmd/govulncheck@v1.10.0` 安装，不进 `go.mod`。扫描**跑在最新稳定 Go 上**，不跑在 `go.mod` 的下限上：下限只承诺可构建，不享有 Go 的安全修复（见 [ADR-0006](adr/0006-go-version-policy.md)），用下限扫会长期报已在新版本修好的标准库漏洞。版本升级按 §3.5 处理。依赖更新由 `.github/dependabot.yml` 跟踪：`gomod` 与 `github-actions` 每周检查，PR 目标分支是 `dev`。
 
 ### 4.3 已决策方向（提案待登记）
 

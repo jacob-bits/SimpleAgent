@@ -91,6 +91,28 @@ jobs:
         with:
           version: v2.15.0
 
+  # 依赖与标准库漏洞扫描：数据来自 Go 漏洞库，需要联网
+  vulnerability:
+    name: Vulnerability
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          # 扫描跑在最新稳定版上：go.mod 的下限不再享有 Go 的安全修复，
+          # 用下限扫会一直报已修好的标准库漏洞（见 ADR-0006）
+          go-version: stable
+          cache: false
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
   # 跨平台编译检查：readfile 里有 //go:build unix 的测试文件，平台差异值得盯住
   build:
     name: Build (${{ matrix.os }})
