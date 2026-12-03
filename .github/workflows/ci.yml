@@ -132,16 +132,41 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           "$(go env GOPATH)/bin/govulncheck" ./...
 
-  # 跨平台编译检查：readfile 里有 //go:build unix 的测试文件，平台差异值得盯住
-  build:
-    name: Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  # 跨平台编译检查：readfile 里有 //go:build unix 的测试文件，平台差异值得盯住。
+  # linux 已由上面的 test job 覆盖，这里只补另外两个平台。
+  # 两个名字就是 ruleset 的 required check context，改名会让 PR 卡在 Expected。
+  build-windows:
+    name: Build (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        # linux 已由上面的 test job 覆盖，这里只补另外两个
-        os: [macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go build
+        run: go build ./...
+
+      - name: go vet
+        run: go vet ./...
+
+  # macOS 只在发布方向跑：指向 main 的 PR（发布 PR、热修 PR）与手动触发。
+  # 其余事件只跳过 job，不占用 macos runner 的排队时间；普通 PR 的 macos job
+  # 实测能排 15 分钟以上，而真正的 go build + go vet 只要 1 分钟左右。
+  # 跳过时检查结论是 skipped，GitHub 把 skipped 计为成功，required check 照样满足。
+  # 不要改成 workflow 级 branches/paths 过滤：那样检查不会上报，PR 会卡在 Expected。
+  build-macos:
+    name: Build (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main')
     steps:
       - name: Checkout
         uses: actions/checkout@v7

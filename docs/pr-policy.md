@@ -122,6 +122,7 @@ sync dev ─► branch ─► atomic commits ─► make check ─► push fork 
 ### 4.2 机器门禁
 
 - 必过检查：`Test`、`Build (macos-latest)`、`Build (windows-latest)`
+- `Build (macos-latest)` 只在 PR 指向 `main`（发布、热修）与手动触发时执行，其余事件由 job 级 `if` 跳过；跳过的检查计为成功，不阻塞合并（条件见 [ci.yml](../.github/workflows/ci.yml)）
 - 合并状态为 `MERGEABLE`，无冲突，且与 `main` 同步（strict 策略）
 - PR 标题符合提交规范
 - 无密钥、大文件、二进制
