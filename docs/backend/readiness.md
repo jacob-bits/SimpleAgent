@@ -6,13 +6,13 @@
 
 ## 0. 结论
 
-对 CLI 阶段而言，骨架、本地门禁、文档与协作流程已经成型；不完善集中在三处：**lint 与安全扫描缺位、GitHub 侧没有强制力、发布与版本管理没有**。
+对 CLI 阶段而言，骨架、本地门禁、文档与协作流程已经成型；不完善集中在两处：**lint 与安全扫描缺位、发布与版本管理没有**。
 
-59 项检查：**31 项达标 / 7 项部分达标 / 21 项缺失**（其中约 8 项属于后端阶段才需要，不计入当前欠债）。
+59 项检查：**33 项达标 / 6 项部分达标 / 20 项缺失**（其中约 8 项属于后端阶段才需要，不计入当前欠债）。
 
 ## 1. 与后端化的关系
 
-- **P0 是 [overview.md](overview.md) Phase 0 的进入条件**。lint 缺位时，RunContext 这类跨包改型没有静态检查兜底；`main` 未受保护时，CI 结论不构成合并门槛。
+- **P0 是 [overview.md](overview.md) Phase 0 的进入条件**。lint 缺位时，RunContext 这类跨包改型没有静态检查兜底；`main` 已有 required checks，但 Lint 不在其中，新门禁必须同步进 ruleset。
 - **P1 与 Phase 1 并行**。覆盖率阈值、漏洞扫描、版本号在引入 HTTP 服务之前补齐，成本最低。
 - **P2 随 Phase 2/3 落地**。并发泄漏检测、基准、定时 fuzz、集成测试分层。
 
@@ -66,7 +66,7 @@
 | D12 | 显式 `-timeout` | ⚠️ | 用默认 10 分钟，CI job 也是 10 分钟，容易撞线 |
 | D13 | 集成测试分层 | ⚠️ | 只有 `//go:build unix` 的平台用例，无 `integration` 标签；当前无外部依赖，可接受 |
 
-### 2.5 CI/CD（13 项：6 ✅ / 7 ❌）
+### 2.5 CI/CD（13 项：7 ✅ / 6 ❌）
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
@@ -78,13 +78,13 @@
 | E6 | lint job | ❌ | 无 |
 | E7 | 安全 job | ❌ | 无 govulncheck / CodeQL / gosec |
 | E8 | 覆盖率门槛或上报 | ❌ | 无 |
-| E9 | 分支保护 / required checks | ❌ | 实测 `gh api repos/.../branches/main/protection` 返回 404，`main` 未受保护 |
+| E9 | 分支保护 / required checks | ✅ | ruleset `protect-main` 自 2026-11-14 生效：禁删/禁强推、只允许 squash、要求 3 项检查（Test / Build macos / Build windows） |
 | E10 | 发布流水线 | ❌ | 无 tag、无 GoReleaser、无 release workflow |
 | E11 | Actions 版本更新 | ❌ | 无 Dependabot 管理 `.github/workflows` |
 | E12 | 依赖缓存 | ✅ | `cache: false` 与零依赖匹配（引入依赖后需改） |
 | E13 | `go mod tidy` 校验 | ❌ | 无；零依赖期无影响，引入首个依赖后必须有 |
 
-E9 优先级最高：CI 再完善，`main` 未受保护就等于红灯也能直接合，门禁形同建议。
+补检：classic protection API（`/branches/main/protection`）不反映 ruleset，必须查 `/rulesets`。`required_status_checks` 只认 job 名，新增 job（如 Lint）必须同步写进 ruleset；`strict_required_status_checks_policy` 要求分支基于最新 `main`。
 
 ### 2.6 依赖与供应链（6 项：3 ✅ / 3 ❌）
 
@@ -97,13 +97,13 @@ E9 优先级最高：CI 再完善，`main` 未受保护就等于红灯也能直�
 | F5 | 密钥扫描 | ✅ | GitHub 侧 secret scanning + push protection 均 enabled |
 | F6 | Dependabot 安全更新 | ❌ | 仓库设置显示 `disabled` |
 
-### 2.7 文档与协作（12 项：10 ✅ / 1 ⚠️ / 1 ❌）
+### 2.7 文档与协作（12 项：11 ✅ / 1 ❌）
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
 | G1 | README | ✅ | 快速开始、配置、flag、退出码、限制齐全 |
 | G2 | 总体设计 | ✅ | [DESIGN.md](../../DESIGN.md)，含目标与非目标、扩展点 |
-| G3 | 模块文档 | ✅ | parser / llm_adapter / tool_definition / read_file / agent_loop / cli |
+| G3 | 模块文档 | ✅ | parser / llm_adapter / tool_definition / read_file / agent_loop / cli / mcp |
 | G4 | ADR | ✅ | 5 篇，覆盖协议、安全边界、密钥、文档边界、依赖政策 |
 | G5 | GLOSSARY | ✅ | 术语单一事实源 |
 | G6 | CONTRIBUTING | ✅ | 分支、提交、门禁、PR、评审 |
@@ -112,26 +112,27 @@ E9 优先级最高：CI 再完善，`main` 未受保护就等于红灯也能直�
 | G9 | 评审流程 | ✅ | 分诊、门禁、评论规范、合并决策 |
 | G10 | AGENTS.md | ✅ | 红线、检索顺序、文档治理 |
 | G11 | SECURITY.md | ❌ | 无漏洞上报渠道（有安全边界却无披露政策） |
-| G12 | 文档索引一致性 | ⚠️ | `docs/backend.md` 与本报告此前不在 README 列表；本次已补（`mcp.md` 只在 `docs/mcp-design` 分支，未合入） |
+| G12 | 文档索引一致性 | ✅ | README 设计文档列表已包含 `mcp.md`、`backend/overview.md` 与本报告 |
 
 ## 3. 优先级
 
 ### P0：overview.md Phase 0 的进入条件
 
-1. 给 `main` 开分支保护 + required checks（Test / Build macos / Build windows）——把已有 CI 从建议变成门禁。
-2. golangci-lint 三件套：`.golangci.yml` + `make lint` + CI job；版本按 [dependency_policy](../dependency_policy.md) §4.2 先登记。
-3. LICENSE——公开仓库没有许可证，严格说别人无权使用。
+1. golangci-lint 三件套：`.golangci.yml` + `make lint` + CI job；版本按 [dependency_policy](../dependency_policy.md) §4.2 先登记；job 上线后把 `Lint` 加进 ruleset 的 required checks。
+2. LICENSE——公开仓库没有许可证，严格说别人无权使用。
+
+实施设计见 [p0-design.md](p0-design.md)。
 
 ### P1：与 Phase 1 并行
 
-4. 覆盖率阈值（total ≥ 90%，readfile ≥ 85%）写进 CI。
-5. `govulncheck` 进 CI + Dependabot 同时管 gomod 与 actions。
-6. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
-7. 定 go.mod 版本策略：留 1.22 还是升 1.24+（可解锁 `os.Root`，正好补 readfile 的 TOCTOU）。
+3. 覆盖率阈值（total ≥ 90%，readfile ≥ 85%）写进 CI。
+4. `govulncheck` 进 CI + Dependabot 同时管 gomod 与 actions。
+5. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
+6. 定 go.mod 版本策略：留 1.22 还是升 1.24+（可解锁 `os.Root`，正好补 readfile 的 TOCTOU）。
 
 ### P2：随 Phase 2/3
 
-8. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
+7. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
 
 ### 当前不建议补
 
@@ -151,8 +152,8 @@ make cross
 # lint：本机因工具链版本不匹配而失败（"no go files to analyze"），仓库侧也尚无配置
 golangci-lint run ./...
 
-# 分支保护：当前返回 404
-gh api repos/jacob-bits/SimpleAgent/branches/main/protection
+# 分支保护：查 ruleset（classic protection 端点不反映 ruleset）
+gh api repos/jacob-bits/SimpleAgent/rulesets --jq '.[] | {name, enforcement}'
 ~~~
 
 ## 5. 维护
@@ -160,3 +161,4 @@ gh api repos/jacob-bits/SimpleAgent/branches/main/protection
 - 本文件是基础建设结论的唯一正文；[overview.md](overview.md) 与 README 只放链接，不复述条目。
 - 触发重跑的情况：接入第一个外部依赖、启用分支保护、CI 增加 job、Go 版本变更、引入 lint 配置。
 - 重跑后更新日期、各表结论与 §0 的统计数字；已修复项保留在表中改标 ✅，并删除对应优先级条目。
+- 更正记录：2026-12-03 修正 E9。此前用 classic protection API 查询，ruleset 保护不体现在该端点，误判为未受保护；同时同步 G3/G12、统计数字与 P0 列表。
