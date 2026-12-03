@@ -69,7 +69,7 @@ CLI 是唯一接触 `os.Args`、`os.Stdout`、`os.Stderr`、配置文件路径�
 5. 最终答案只写 stdout；trace 和错误只写 stderr。
 6. `agent.verbose` 开启时输出经过截断的结构化 trace。
 7. CLI 可以不经子进程、用 `httptest` 和临时目录完成单元/端到端测试。
-8. 不引入第三方 CLI 库，保持标准库。
+8. CLI 保持小而自足：标准库 `flag` 已覆盖需求，不为此引入第三方库。
 
 ### 2.2 非目标
 

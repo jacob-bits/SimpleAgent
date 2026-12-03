@@ -45,7 +45,7 @@ Agent
 2. 正确实现鉴权、超时、取消、非 2xx、非法 JSON、空 choices、空 content 的错误处理。
 3. 默认限制响应体大小，错误信息脱敏，不泄漏 API Key、请求消息和文件内容。
 4. 保留 `usage`、`finish_reason` 和 DeepSeek `reasoning_content` 等可观测信息。
-5. 只使用标准库，可用 `httptest` 完整单测，不依赖外网。
+5. 不依赖外网即可完整单测：用 `httptest` 覆盖请求、鉴权、错误和取消。
 6. 保持 `Completer` 接口最小；通过扩展方法/结果类型支持 usage 和 reasoning 信息。
 
 ### 2.2 非目标

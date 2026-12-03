@@ -13,6 +13,7 @@ Closes #
 - [ ] 行为变化（已同步 DESIGN.md / docs/）
 - [ ] 配置或 CLI 变化（已同步 config.example.json / README.md）
 - [ ] 仅内部重构，无对外行为变化
+- [ ] 新增或更换外部依赖（已在 [docs/dependency_policy.md](docs/dependency_policy.md) 登记并获确认）
 
 ## 验证
 

@@ -3,7 +3,7 @@
 一个用 Go 实现的极简 ReAct Agent：通过可配置的轮次范围和终止条件控制执行，并使用只读 `read_file` 工具，基于文件内容回答问题。
 
 - 语言：Go 1.22+
-- 依赖：仅标准库
+- 依赖：标准库优先；外部依赖须先在清单登记并获确认，见 [docs/dependency_policy.md](docs/dependency_policy.md)
 - LLM：OpenAI 兼容的 Chat Completions 接口，可按配置接入 DeepSeek
 - 工具：内置只读 `read_file`
 - 设计：见 [DESIGN.md](DESIGN.md) 和 [docs/](docs/)
@@ -138,6 +138,7 @@ examples/           演示文本
 - [read_file 详细设计](docs/read_file.md)
 - [Agent Loop 详细设计](docs/agent_loop.md)
 - [CLI 详细设计](docs/cli.md)
+- [依赖政策与清单](docs/dependency_policy.md)
 
 ## 贡献
 
