@@ -144,33 +144,34 @@ func startServer(t *testing.T, configPath string) (string, map[string]any, *logS
 
 func writeConfig(t *testing.T, llmURL, root, addr string, tenants map[string][]string) string {
 	t.Helper()
-	server := map[string]any{
-		"addr":                addr,
-		"max_concurrent_runs": 2,
-		"queue_size":          8,
-		"run_timeout_seconds": 20,
-		"shutdown_seconds":    5,
-		"api_keys_env":        "SIMPLEAGENT_API_KEYS",
-	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `llm:
+  base_url: %q
+  model: mock
+  timeout_seconds: 10
+agent:
+  timeout_seconds: 30
+tools:
+  allowed_root: %q
+server:
+  addr: %q
+  max_concurrent_runs: 2
+  queue_size: 8
+  run_timeout_seconds: 20
+  shutdown_seconds: 5
+  api_keys_env: SIMPLEAGENT_API_KEYS
+`, llmURL, root, addr)
 	if len(tenants) > 0 {
-		raw := make(map[string]any, len(tenants))
+		b.WriteString("  tenants:\n")
 		for name, roots := range tenants {
-			raw[name] = map[string]any{"allowed_roots": roots}
+			fmt.Fprintf(&b, "    %s:\n      allowed_roots:\n", name)
+			for _, r := range roots {
+				fmt.Fprintf(&b, "        - %q\n", r)
+			}
 		}
-		server["tenants"] = raw
 	}
-	cfg := map[string]any{
-		"llm":    map[string]any{"base_url": llmURL, "model": "mock", "timeout_seconds": 10},
-		"agent":  map[string]any{"timeout_seconds": 30},
-		"tools":  map[string]any{"allowed_root": root},
-		"server": server,
-	}
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal config: %v", err)
-	}
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
 		t.Fatalf("WriteFile config: %v", err)
 	}
 	return path
@@ -442,7 +443,7 @@ func TestRunStartupFailures(t *testing.T) {
 	}{
 		{name: "help", extra: []string{"-h"}, code: exitOK, output: "Usage: server"},
 		{name: "unknown flag", extra: []string{"-nope"}, code: exitUse, output: "flag provided but not defined"},
-		{name: "missing config file", extra: []string{"-config", "does-not-exist.json"}, code: exitUse, output: "read does-not-exist.json"},
+		{name: "missing config file", extra: []string{"-config", "does-not-exist.yaml"}, code: exitUse, output: "does-not-exist.yaml"},
 		{name: "invalid addr override", config: true, extra: []string{"-addr", "nope"}, code: exitUse, output: "server.addr must be host:port"},
 		{name: "keys without tenants", config: true, env: "acme:secret", code: exitUse, output: "tenants must be configured"},
 		{name: "key for unknown tenant", config: true, tenants: map[string][]string{"acme": {root}}, env: "ghost:secret", code: exitUse, output: "unknown tenant"},

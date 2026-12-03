@@ -13,10 +13,17 @@ import (
 	"simpleagent/internal/config"
 )
 
-// writeConfig stores body in a fresh temporary file and returns its path.
+// writeConfig stores body as YAML in a fresh temporary file and returns its path.
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.json")
+	return writeConfigFile(t, "config.yaml", body)
+}
+
+// writeConfigFile is writeConfig with an explicit file name, so tests can also
+// cover the JSON fallback.
+func writeConfigFile(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write temp config: %v", err)
 	}
@@ -78,23 +85,19 @@ func TestLoadWithoutPathUsesDefaults(t *testing.T) {
 }
 
 func TestLoadPartialOverride(t *testing.T) {
-	cfg, err := config.Load(writeConfig(t, `{
-		"llm": {
-			"base_url": "https://api.deepseek.com",
-			"api_key": "sk-explicit",
-			"model": "deepseek-flash",
-			"reasoning_effort": "none"
-		},
-		"agent": {
-			"min_steps": 2,
-			"max_steps": 5,
-			"no_progress_threshold": 0,
-			"verbose": true
-		},
-		"tools": {
-			"allowed_root": "/tmp/root"
-		}
-	}`))
+	cfg, err := config.Load(writeConfig(t, `llm:
+  base_url: https://api.deepseek.com
+  api_key: sk-explicit
+  model: deepseek-flash
+  reasoning_effort: none
+agent:
+  min_steps: 2
+  max_steps: 5
+  no_progress_threshold: 0
+  verbose: true
+tools:
+  allowed_root: /tmp/root
+`))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -150,7 +153,9 @@ func TestReasoningEffortValidation(t *testing.T) {
 }
 
 func TestLoadOmittedSectionKeepsDefaults(t *testing.T) {
-	cfg, err := config.Load(writeConfig(t, `{"agent":{"verbose":true}}`))
+	cfg, err := config.Load(writeConfig(t, `agent:
+  verbose: true
+`))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -167,13 +172,13 @@ func TestLoadOmittedSectionKeepsDefaults(t *testing.T) {
 }
 
 func TestLoadExampleConfig(t *testing.T) {
-	path := filepath.Join("..", "..", "config.example.json")
+	path := filepath.Join("..", "..", "config.example.yaml")
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatalf("Load(%q) error = %v", path, err)
 	}
 	if !reflect.DeepEqual(cfg, config.Default()) {
-		t.Fatalf("config.example.json = %#v, want defaults %#v", cfg, config.Default())
+		t.Fatalf("config.example.yaml = %#v, want defaults %#v", cfg, config.Default())
 	}
 }
 
@@ -184,13 +189,13 @@ func TestLoadErrors(t *testing.T) {
 		want string
 	}{
 		{"empty file", "", "file is empty"},
-		{"top-level null", "null", "top-level value must be a JSON object"},
-		{"top-level array", "[]", "top-level value must be a JSON object"},
-		{"malformed json", `{"llm":`, "decode JSON"},
-		{"unknown top-level field", `{"nope": true}`, "unknown field"},
-		{"unknown nested field", `{"agent":{"nope": true}}`, "unknown field"},
-		{"trailing json value", `{"agent":{"min_steps":2}} {"agent":{"min_steps":3}}`, "after top-level JSON object"},
-		{"invalid value", `{"agent":{"min_steps":0}}`, "agent.min_steps"},
+		{"top-level null", "null", "file is empty"},
+		{"top-level array", "- llm\n", "parse config"},
+		{"malformed yaml", "llm: [\n", "parse config"},
+		{"unknown top-level field", "nope: true\n", "unknown field"},
+		{"unknown nested field", "agent:\n  nope: true\n", "unknown field"},
+		{"wrong value type", "agent:\n  verbose: 4\n", "decode config"},
+		{"invalid value", "agent:\n  min_steps: 0\n", "agent.min_steps"},
 	}
 
 	for _, tt := range tests {
@@ -209,8 +214,24 @@ func TestLoadErrors(t *testing.T) {
 	}
 }
 
+// TestLoadJSONCompatibility keeps the pre-YAML files readable: the parser is
+// chosen by extension, so an existing config.json keeps working.
+func TestLoadJSONCompatibility(t *testing.T) {
+	path := writeConfigFile(t, "config.json", `{"agent":{"min_steps":3}}`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Agent.MinSteps != 3 {
+		t.Fatalf("agent.min_steps = %d, want 3", cfg.Agent.MinSteps)
+	}
+	if cfg.Agent.MaxSteps != config.Default().Agent.MaxSteps {
+		t.Fatalf("agent.max_steps = %d, want the default", cfg.Agent.MaxSteps)
+	}
+}
+
 func TestLoadMissingFile(t *testing.T) {
-	_, err := config.Load(filepath.Join(t.TempDir(), "missing.json"))
+	_, err := config.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	if err == nil {
 		t.Fatal("Load() error = nil, want error")
 	}
@@ -320,15 +341,15 @@ func TestValidateReportsAllProblems(t *testing.T) {
 }
 
 func TestLoadServerSection(t *testing.T) {
-	path := writeConfig(t, `{
-		"server": {
-			"addr": "127.0.0.1:9090",
-			"max_concurrent_runs": 8,
-			"tenants": {
-				"acme": {"allowed_roots": ["/srv/acme/docs", "/srv/acme/wiki"]}
-			}
-		}
-	}`)
+	path := writeConfig(t, `server:
+  addr: 127.0.0.1:9090
+  max_concurrent_runs: 8
+  tenants:
+    acme:
+      allowed_roots:
+        - /srv/acme/docs
+        - /srv/acme/wiki
+`)
 
 	cfg, err := config.Load(path)
 	if err != nil {

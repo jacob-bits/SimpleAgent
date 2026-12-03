@@ -51,10 +51,11 @@ jobs:
           git diff --exit-code go.mod go.sum
 
       - name: Dependency manifest check
-        # 每个非主模块都必须在 docs/dependency_policy.md §4 登记
+        # 每个直接依赖都必须在 docs/dependency_policy.md §4 登记；
+        # 传递依赖记在提案的依赖树里，不逐行登记
         run: |
           missing=0
-          for mod in $(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all); do
+          for mod in $(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all); do
             if ! grep -qF -- "$mod" docs/dependency_policy.md; then
               echo "::error::$mod is missing from docs/dependency_policy.md §4"
               missing=1

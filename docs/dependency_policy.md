@@ -52,12 +52,13 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 只有一个模块依赖：chi（零传递依赖，MIT）。
+当前 `go.mod` 有三个直接模块依赖：chi（零传递依赖）、viper（配置）与 mapstructure（viper 的解码器类型）。
 
 | 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
 | --- | --- | --- | --- |
 | `github.com/go-chi/chi/v5` | `adopted`（2026-12-03 引入，替换 Phase 1 的 ServeMux 路由） | 路由分组、`Mount`、中间件栈、URL 参数；手写要覆盖同样多的边界 | `net/http` ServeMux（中间件逐路由包一层、分组靠前缀拼接）；gin/echo（依赖树与框架耦合更重） |
-| `github.com/spf13/viper` | `proposed`（配置栈迁移，见 [ADR-0007](adr/0007-config-yaml-viper.md)；版本见 [backend/stack.md](backend/stack.md) §10） | YAML/JSON 读取、格式识别、默认值与文件合并、严格解码 | 只引 `gopkg.in/yaml.v3` 自写合并（首选回退）；koanf（生态较小）；继续用 stdlib JSON（无注释、每加一段手写解码） |
+| `github.com/spf13/viper` | `adopted`（2026-12-04 引入，配置栈迁移，见 [ADR-0007](adr/0007-config-yaml-viper.md)） | YAML/JSON 读取、格式识别、默认值与文件合并、严格解码 | 只引 `gopkg.in/yaml.v3` 自写合并（首选回退）；koanf（生态较小）；继续用 stdlib JSON（无注释、每加一段手写解码） |
+| `github.com/go-viper/mapstructure/v2` | `adopted`（viper 的解码器；直接引用它的 `DecoderConfig` 才能关闭弱类型输入） | 结构体解码与未知键检查 | 不直接引用、改用 viper 默认的弱类型输入（`"4"` 会被静默接收） |
 
 状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
@@ -84,11 +85,11 @@ Postgres（单库，驱动待定）、Prometheus SDK、OpenTelemetry、OIDC（Ph
 ## 5. 验证
 
 ```bash
-go list -m all | tail -n +2   # 每个非主模块的行都应能对应清单里的 adopted 行
+go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all   # 每个直接依赖都应能对应清单里的 adopted 行
 govulncheck ./...             # 工具装在开发机或 CI，不写进 go.mod
 ```
 
-CI 已自动核对：CI 的 Test job 遍历 `go list -m` 的每个非主模块，只要有一个在 §4 里找不到就失败。
+CI 已自动核对：Test job 遍历 `go list -m` 的每个**直接依赖**（`.Indirect` 为 false），只要有一个在 §4 里找不到就失败；传递依赖记在提案的依赖树里，不逐行登记。
 
 ## 6. 决策记录
 

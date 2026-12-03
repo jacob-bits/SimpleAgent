@@ -21,7 +21,7 @@
 | 5 | OIDC 在 Phase 3 实现 | Phase 3 | 已定待实施 | 2026-12-04 调整：Phase 2 先补持久化，静态 Key 与 dev-local 保留；OIDC 库待选 |
 | 6 | 缓存：P2，无候选 | P2 | 未定（P2 再评估） | 当前不选 Redis/本地缓存 |
 | 7 | 引入 chi 作为路由层 | Phase 2 前 | 已实施（2026-12-03） | 版本 `v5.5.0`（§10）；取代原先的「不引 Web 框架」：路由分组与中间件栈手写要覆盖同样多的边界 |
-| 8 | 配置改为 YAML + viper | Phase 2 前 | 已确认待实施 | 取代 JSON + stdlib 解码；理由与边界见 [ADR-0007](../adr/0007-config-yaml-viper.md)，版本见 §10 |
+| 8 | 配置改为 YAML + viper | Phase 2 前 | 已实施（2026-12-04） | 取代 JSON + stdlib 解码；理由与边界见 [ADR-0007](../adr/0007-config-yaml-viper.md)，版本见 §10 |
 
 ## 2. 高性能
 
@@ -94,7 +94,7 @@
 | 缓存 | P2 无候选 | — | 候选与场景 |
 | Redis | 当前不引 | — | 若未来需要共享限流/缓存再评估 |
 | HTTP 路由 | chi `v5.5.0`（决策 7） | 已登记 `adopted` | 零传递依赖、MIT；后续升级按依赖政策 §3.5 |
-| 配置 | YAML + viper `v1.21.0`（决策 8） | 已确认，待登记 | 17 个直接 require（多数测试用）；上游发布停在 2025-09，按例外条款记录理由 |
+| 配置 | YAML + viper `v1.21.0`（决策 8） | 已登记 `adopted` | 17 个直接 require（多数测试用）；上游发布停在 2025-09，按例外条款记录理由 |
 
 ## 7. 与现有文档的关系
 
@@ -128,11 +128,12 @@ go list -m all                       # 期望只输出 simpleagent
 |---|---|---|---|---|
 | Go 工具链 | `1.26` | 语言 | `go.mod` 下限；策略见 [ADR-0006](../adr/0006-go-version-policy.md) | 已生效 |
 | `github.com/go-chi/chi/v5` | `v5.5.0` | 模块 | HTTP 路由与中间件（决策 7） | 已生效 |
-| `github.com/spf13/viper` | `v1.21.0` | 模块 | 配置文件读取、格式识别与层级合并（决策 8） | 已确认待引入 |
+| `github.com/spf13/viper` | `v1.21.0` | 模块 | 配置文件读取、格式识别与层级合并（决策 8） | 已生效 |
+| `github.com/go-viper/mapstructure/v2` | `v2.4.0` | 模块（viper 解码器） | 结构体解码与未知键检查；关闭弱类型输入 | 已生效 |
 | `golang.org/x/vuln/cmd/govulncheck` | `v1.10.0` | CI 工具 | 依赖与标准库漏洞扫描 | 已生效 |
 | `golangci-lint` | `v2.15.0` | 开发/CI 工具 | 静态检查 | 已生效 |
 | `actions/checkout` | `v7` | CI Action | 检出代码 | 已生效 |
 | `actions/setup-go` | `v7` | CI Action | 安装 Go（版本读 `go.mod`） | 已生效 |
 | `golangci/golangci-lint-action` | `v9` | CI Action | 运行 golangci-lint | 已生效 |
 
-当前 `go.mod` 只有 chi；viper 与 pgx 落地时同一 PR 更新本表。CI 会核对 `go.mod` 里每个模块都能在 [dependency_policy.md](../dependency_policy.md) §4 找到登记。
+当前 `go.mod` 的直接依赖是 chi、viper 与 mapstructure；pgx 落地时同一 PR 更新本表。CI 会核对 `go.mod` 里每个模块都能在 [dependency_policy.md](../dependency_policy.md) §4 找到登记。
