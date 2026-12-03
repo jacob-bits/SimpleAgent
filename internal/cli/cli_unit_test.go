@@ -97,7 +97,9 @@ func TestResolveQuestion(t *testing.T) {
 		{name: "empty positional", positional: []string{"  "}, wantErr: true},
 		{name: "nil stdin", wantErr: true},
 		{name: "empty stdin", stdin: strings.NewReader(" "), wantErr: true},
-		{name: "too large", stdin: strings.NewReader(strings.Repeat("x", maxQuestionBytes+1)), wantErr: true},
+		{name: "stdin too large", stdin: strings.NewReader(strings.Repeat("x", config.DefaultMaxInputBytes+1)), wantErr: true},
+		{name: "stdin at limit with trailing newline", stdin: strings.NewReader(strings.Repeat("x", config.DefaultMaxInputBytes) + "\n"), want: strings.Repeat("x", config.DefaultMaxInputBytes)},
+		{name: "positional too large", positional: []string{strings.Repeat("x", config.DefaultMaxInputBytes+1)}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

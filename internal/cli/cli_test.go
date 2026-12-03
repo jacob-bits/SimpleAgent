@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"simpleagent/internal/config"
 )
 
 const (
@@ -210,7 +212,14 @@ func TestRunEmptyQuestion(t *testing.T) {
 }
 
 func TestRunStdinTooLarge(t *testing.T) {
-	code, _, stderr := runCLI(context.Background(), nil, strings.Repeat("x", maxQuestionBytes+1))
+	code, _, stderr := runCLI(context.Background(), nil, strings.Repeat("x", config.DefaultMaxInputBytes+1))
+	if code != exitUse || !strings.Contains(stderr, "exceeds") {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestRunArgvTooLarge(t *testing.T) {
+	code, _, stderr := runCLI(context.Background(), []string{strings.Repeat("x", config.DefaultMaxInputBytes+1)}, "")
 	if code != exitUse || !strings.Contains(stderr, "exceeds") {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}

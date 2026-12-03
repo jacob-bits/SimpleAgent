@@ -48,6 +48,14 @@ func TestDefault(t *testing.T) {
 			AllowedRoot:  ".",
 			MaxFileBytes: 65536,
 		},
+		Server: config.ServerConfig{
+			Addr:              "127.0.0.1:8080",
+			MaxConcurrentRuns: 4,
+			QueueSize:         32,
+			RunTimeoutSeconds: 120,
+			ShutdownSeconds:   15,
+			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
+		},
 	}
 
 	got := config.Default()
@@ -308,6 +316,72 @@ func TestValidateReportsAllProblems(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %q, want it to contain %q", err, want)
 		}
+	}
+}
+
+func TestLoadServerSection(t *testing.T) {
+	path := writeConfig(t, `{
+		"server": {
+			"addr": "127.0.0.1:9090",
+			"max_concurrent_runs": 8,
+			"tenants": {
+				"acme": {"allowed_roots": ["/srv/acme/docs", "/srv/acme/wiki"]}
+			}
+		}
+	}`)
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Server.Addr != "127.0.0.1:9090" || cfg.Server.MaxConcurrentRuns != 8 {
+		t.Fatalf("server = %+v", cfg.Server)
+	}
+	tenant, ok := cfg.Server.Tenants["acme"]
+	if !ok || len(tenant.AllowedRoots) != 2 {
+		t.Fatalf("tenants = %+v", cfg.Server.Tenants)
+	}
+	if cfg.Server.QueueSize != 32 || cfg.Server.APIKeysEnv != "SIMPLEAGENT_API_KEYS" {
+		t.Fatalf("defaults lost: %+v", cfg.Server)
+	}
+}
+
+func TestValidateServerRejects(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{"empty addr", func(c *config.Config) { c.Server.Addr = "" }, "server.addr is required"},
+		{"no port", func(c *config.Config) { c.Server.Addr = "127.0.0.1" }, "server.addr must be host:port"},
+		{"bad port", func(c *config.Config) { c.Server.Addr = "127.0.0.1:99999" }, "server.addr port must be 1-65535"},
+		{"zero concurrent", func(c *config.Config) { c.Server.MaxConcurrentRuns = 0 }, "server.max_concurrent_runs"},
+		{"negative queue", func(c *config.Config) { c.Server.QueueSize = -1 }, "server.queue_size"},
+		{"zero run timeout", func(c *config.Config) { c.Server.RunTimeoutSeconds = 0 }, "server.run_timeout_seconds"},
+		{"zero shutdown", func(c *config.Config) { c.Server.ShutdownSeconds = 0 }, "server.shutdown_seconds"},
+		{"empty keys env", func(c *config.Config) { c.Server.APIKeysEnv = "" }, "server.api_keys_env"},
+		{"bad tenant name", func(c *config.Config) {
+			c.Server.Tenants = map[string]config.TenantConfig{"ACME": {AllowedRoots: []string{"/srv"}}}
+		}, "name must match"},
+		{"reserved local", func(c *config.Config) {
+			c.Server.Tenants = map[string]config.TenantConfig{"local": {AllowedRoots: []string{"/srv"}}}
+		}, "reserved for dev-local mode"},
+		{"empty roots", func(c *config.Config) {
+			c.Server.Tenants = map[string]config.TenantConfig{"acme": {}}
+		}, "allowed_roots must not be empty"},
+		{"blank root", func(c *config.Config) {
+			c.Server.Tenants = map[string]config.TenantConfig{"acme": {AllowedRoots: []string{" "}}}
+		}, "allowed_roots[0] is empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Validate() = %v, want substring %q", err, tt.want)
+			}
+		})
 	}
 }
 
