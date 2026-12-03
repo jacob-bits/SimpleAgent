@@ -29,6 +29,7 @@ import (
 	"simpleagent/internal/config"
 	"simpleagent/internal/obs"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store/memory"
 	"simpleagent/internal/version"
 )
 
@@ -109,7 +110,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		QueueSize:     cfg.Server.QueueSize,
 		RunTimeout:    time.Duration(cfg.Server.RunTimeoutSeconds) * time.Second,
 		Tenants:       policies,
-	}, runner)
+		Logger:        logger,
+		// Phase 2 wires the store from configuration; until then the server
+		// keeps runs in memory.
+	}, runner, memory.New())
 	if err != nil {
 		printError(stderr, err)
 		return exitUse

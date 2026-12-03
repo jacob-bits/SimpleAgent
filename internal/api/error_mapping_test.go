@@ -16,12 +16,13 @@ import (
 	"simpleagent/internal/obs"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store/memory"
 )
 
 // newServerWith builds a server around a caller-supplied manager config.
 func newServerWith(t *testing.T, cfg runmgr.Config, runner runmgr.Runner, auth api.Authenticator) (*httptest.Server, *runmgr.Manager) {
 	t.Helper()
-	mgr, err := runmgr.New(cfg, runner)
+	mgr, err := runmgr.New(cfg, runner, memory.New())
 	if err != nil {
 		t.Fatalf("runmgr.New: %v", err)
 	}

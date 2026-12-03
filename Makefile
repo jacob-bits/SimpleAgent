@@ -53,7 +53,9 @@ test:
 # 总覆盖率和每个函数的值，没有单包的加权结果。
 cover:
 	@if [ ! -f coverage.out ]; then echo "缺少 coverage.out，先运行 make test"; exit 1; fi
-	@total="$$($(GO) tool cover -func=coverage.out | awk '/^total:/ {gsub(/%/,"",$$NF); print $$NF}')"; \
+# storetest 是测试契约包：它的语句由各实现的测试执行，但没有自己的测试，
+# 会被 go test 记为 0%；从总数里排除，否则一个测试辅助包就能把门槛拉低 4 个点。
+	@total="$$(awk 'NR>1 && $$1 !~ /internal\/store\/storetest\// { total+=$$2; if ($$3+0 > 0) cov+=$$2 } END { if (total+0 == 0) { print "0.00" } else { printf "%.2f", 100*cov/total } }' coverage.out)"; \
 	awk -v got="$$total" -v min="$(COVER_MIN)" 'BEGIN { if (got+0 < min+0) { printf "总覆盖率 %.2f%% < 门槛 %s%%\n", got, min; exit 1 } printf "总覆盖率 %.2f%%（门槛 %s%%）\n", got, min }'
 	@rf="$$(awk '$$1 ~ /^simpleagent\/internal\/tool\/readfile\// { total+=$$2; if ($$3+0 > 0) cov+=$$2 } END { if (total+0 == 0) { print "0.00" } else { printf "%.2f", 100*cov/total } }' coverage.out)"; \
 	awk -v got="$$rf" -v min="$(READFILE_MIN)" 'BEGIN { if (got+0 < min+0) { printf "readfile 覆盖率 %.2f%% < 门槛 %s%%\n", got, min; exit 1 } printf "readfile 覆盖率 %.2f%%（门槛 %s%%）\n", got, min }'

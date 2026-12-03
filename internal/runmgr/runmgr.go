@@ -6,6 +6,7 @@ package runmgr
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"simpleagent/internal/agent"
 	"simpleagent/internal/run"
+	"simpleagent/internal/store"
 )
 
 var (
@@ -77,12 +79,15 @@ type Config struct {
 	SubBuffer     int
 	Tenants       map[string]TenantPolicy
 	Now           func() time.Time
+	// Store persists runs and their events. Required.
+	Store store.Store
+	// Logger receives store failures; nil means slog.Default.
+	Logger *slog.Logger
 }
 
 type record struct {
 	mu sync.Mutex
 	Record
-	seq          int64
 	events       []Event
 	subs         map[chan Event]struct{}
 	cancel       context.CancelFunc
@@ -93,6 +98,8 @@ type record struct {
 type Manager struct {
 	cfg        Config
 	runner     Runner
+	store      store.Store
+	logger     *slog.Logger
 	now        func() time.Time
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
@@ -105,9 +112,12 @@ type Manager struct {
 }
 
 // New starts the worker pool and returns a ready Manager.
-func New(cfg Config, runner Runner) (*Manager, error) {
+func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 	if runner == nil {
 		return nil, errors.New("runmgr: runner is nil")
+	}
+	if st == nil {
+		return nil, errors.New("runmgr: store is nil")
 	}
 	if cfg.MaxConcurrent <= 0 {
 		return nil, errors.New("runmgr: max_concurrent must be > 0")
@@ -132,9 +142,15 @@ func New(cfg Config, runner Runner) (*Manager, error) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	m := &Manager{
 		cfg:        cfg,
 		runner:     runner,
+		store:      st,
+		logger:     logger,
 		now:        cfg.Now,
 		baseCtx:    ctx,
 		baseCancel: cancel,
@@ -181,16 +197,39 @@ func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
 	if m.closed {
 		return nil, ErrClosed
 	}
+	if _, err := m.store.CreateRun(ctx, store.NewRun{
+		ID:        rec.ID,
+		TenantID:  rec.TenantID,
+		Principal: rec.Principal,
+		Question:  rec.Question,
+		CreatedAt: rec.CreatedAt,
+	}); err != nil {
+		return nil, err
+	}
 	m.runs[id] = rec
 	select {
 	case m.queue <- rec:
 		return rec.snapshot(), nil
 	case <-ctx.Done():
-		delete(m.runs, id)
+		m.abandon(rec, ctx.Err())
 		return nil, ctx.Err()
 	default:
-		delete(m.runs, id)
+		m.abandon(rec, ErrQueueFull)
 		return nil, ErrQueueFull
+	}
+}
+
+// abandon removes a run that never made it into the queue. The row is closed
+// as canceled instead of left queued, because nothing will ever run it.
+func (m *Manager) abandon(rec *record, cause error) {
+	delete(m.runs, rec.ID)
+	out := store.Outcome{
+		State:      run.StateCanceled,
+		Failure:    &store.Failure{Code: "CANCELED", Message: "run was not queued: " + cause.Error()},
+		FinishedAt: m.now(),
+	}
+	if err := m.store.FinishRun(m.baseCtx, rec.ID, out); err != nil {
+		m.logger.Error("runmgr: abandon run", "run_id", rec.ID, "error", err)
 	}
 }
 
@@ -271,6 +310,14 @@ func (m *Manager) Cancel(tenantID, id string) error {
 	rec.State = run.StateCanceled
 	rec.FinishedAt = m.now()
 	rec.Failure = &Failure{Code: "CANCELED", Message: "run canceled"}
+	out := store.Outcome{
+		State:      run.StateCanceled,
+		Failure:    &store.Failure{Code: "CANCELED", Message: "run canceled"},
+		FinishedAt: rec.FinishedAt,
+	}
+	if err := m.store.FinishRun(m.baseCtx, rec.ID, out); err != nil {
+		m.logger.Error("runmgr: cancel queued run", "run_id", rec.ID, "error", err)
+	}
 	m.closeSubsLocked(rec)
 	return nil
 }
@@ -384,8 +431,12 @@ func (m *Manager) execute(rec *record) {
 		},
 		Events: func(ev agent.Event) { m.publish(rec, ev) },
 	}
+	started := rec.StartedAt
 	rec.mu.Unlock()
 
+	if err := m.store.StartRun(m.baseCtx, rec.ID, started); err != nil {
+		m.logger.Error("runmgr: start run", "run_id", rec.ID, "error", err)
+	}
 	res, err := m.runner.RunWith(ctx, rc, rec.Question)
 	m.finish(rec, res, err)
 	cancel()
@@ -411,14 +462,25 @@ func (m *Manager) finish(rec *record, res agent.Result, err error) {
 		rec.State = run.StateFailed
 		rec.Failure = &Failure{Code: failureCode(res.Reason), Message: err.Error()}
 	}
+	if serr := m.store.FinishRun(m.baseCtx, rec.ID, outcomeOf(rec)); serr != nil {
+		m.logger.Error("runmgr: finish run", "run_id", rec.ID, "error", serr)
+	}
 	m.closeSubsLocked(rec)
 }
 
 func (m *Manager) publish(rec *record, ev agent.Event) {
+	// The store owns the sequence numbers, so a replay from the database and a
+	// live subscriber see the same ids.
+	seq, err := m.store.AppendEvent(m.baseCtx, rec.ID, storeEvent(ev))
+	if err != nil {
+		// Losing an event breaks replay. Drop it loudly instead of inventing a
+		// sequence number the store never assigned.
+		m.logger.Error("runmgr: append event", "run_id", rec.ID, "error", err)
+		return
+	}
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	rec.seq++
-	out := Event{Seq: rec.seq, Time: m.now(), Agent: ev}
+	out := Event{Seq: seq, Time: m.now(), Agent: ev}
 	rec.events = append(rec.events, out)
 	if len(rec.events) > m.cfg.EventBuffer {
 		rec.events = append([]Event(nil), rec.events[len(rec.events)-m.cfg.EventBuffer:]...)
@@ -459,6 +521,43 @@ func (r *record) snapshot() *Record {
 		out.Failure = &failure
 	}
 	return &out
+}
+
+// storeEvent flattens one trace event for persistence; the store never sees
+// agent.Event, so a database row is plain JSON.
+func storeEvent(ev agent.Event) store.Event {
+	out := store.Event{
+		Kind:        string(ev.Kind),
+		Step:        ev.Step,
+		Thought:     ev.Thought,
+		Action:      ev.Action,
+		ActionInput: ev.ActionInput,
+		Final:       ev.Final,
+		Status:      ev.Status,
+		Observation: ev.Observation,
+		Control:     ev.Control,
+		StopReason:  string(ev.StopReason),
+	}
+	if ev.Err != nil {
+		out.Error = ev.Err.Error()
+	}
+	return out
+}
+
+// outcomeOf maps the live record onto the persisted terminal state.
+func outcomeOf(rec *record) store.Outcome {
+	out := store.Outcome{
+		State:      rec.State,
+		Answer:     rec.Result.Answer,
+		StopReason: string(rec.Result.Reason),
+		Steps:      rec.Result.Steps,
+		Duration:   rec.Result.Duration,
+		FinishedAt: rec.FinishedAt,
+	}
+	if rec.Failure != nil {
+		out.Failure = &store.Failure{Code: rec.Failure.Code, Message: rec.Failure.Message}
+	}
+	return out
 }
 
 func failureCode(reason agent.StopReason) string {
