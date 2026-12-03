@@ -15,8 +15,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -27,9 +30,10 @@ var ErrInvalidConfig = errors.New("invalid configuration")
 
 // Config is the root configuration object loaded from JSON.
 type Config struct {
-	LLM   LLMConfig   `json:"llm"`
-	Agent AgentConfig `json:"agent"`
-	Tools ToolsConfig `json:"tools"`
+	LLM    LLMConfig    `json:"llm"`
+	Agent  AgentConfig  `json:"agent"`
+	Tools  ToolsConfig  `json:"tools"`
+	Server ServerConfig `json:"server"`
 }
 
 // LLMConfig configures the OpenAI-compatible Chat Completions adapter.
@@ -62,6 +66,33 @@ type ToolsConfig struct {
 	MaxFileBytes int64  `json:"max_file_bytes"`
 }
 
+// DefaultMaxInputBytes is the shared limit for one question, measured in
+// UTF-8 bytes after trimming surrounding whitespace. CLI and server use it so
+// the two entry points accept exactly the same inputs.
+const DefaultMaxInputBytes = 64 << 10
+
+// ServerConfig configures the HTTP server (Phase 1).
+type ServerConfig struct {
+	Addr              string                  `json:"addr"`
+	MaxConcurrentRuns int                     `json:"max_concurrent_runs"`
+	QueueSize         int                     `json:"queue_size"`
+	RunTimeoutSeconds int                     `json:"run_timeout_seconds"`
+	ShutdownSeconds   int                     `json:"shutdown_seconds"`
+	APIKeysEnv        string                  `json:"api_keys_env"`
+	Tenants           map[string]TenantConfig `json:"tenants"`
+}
+
+// TenantConfig maps one tenant to the filesystem roots its runs may read.
+type TenantConfig struct {
+	AllowedRoots []string `json:"allowed_roots"`
+}
+
+// reservedLocalTenant is the deployment-mode identifier used by dev-local
+// mode. It is not a tenant and must not appear in server.tenants.
+const reservedLocalTenant = "local"
+
+var tenantNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
 // Default returns the built-in configuration described in DESIGN.md §7.2.
 // The returned value is fully populated and passes Validate.
 func Default() *Config {
@@ -88,6 +119,14 @@ func Default() *Config {
 		Tools: ToolsConfig{
 			AllowedRoot:  ".",
 			MaxFileBytes: 65536,
+		},
+		Server: ServerConfig{
+			Addr:              "127.0.0.1:8080",
+			MaxConcurrentRuns: 4,
+			QueueSize:         32,
+			RunTimeoutSeconds: 120,
+			ShutdownSeconds:   15,
+			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
 		},
 	}
 }
@@ -207,10 +246,56 @@ func (c *Config) Validate() error {
 		add("tools.max_file_bytes must be > 0, got %d", c.Tools.MaxFileBytes)
 	}
 
+	c.validateServer(add)
+
 	if len(problems) == 0 {
 		return nil
 	}
 	return fmt.Errorf("%w:\n  - %s", ErrInvalidConfig, strings.Join(problems, "\n  - "))
+}
+
+// validateServer checks the HTTP server section. Roots are not touched here:
+// the server validates their existence at startup.
+func (c *Config) validateServer(add func(string, ...any)) {
+	s := c.Server
+	if hostPort := strings.TrimSpace(s.Addr); hostPort == "" {
+		add("server.addr is required")
+	} else if _, port, err := net.SplitHostPort(hostPort); err != nil || port == "" {
+		add("server.addr must be host:port, got %q", s.Addr)
+	} else if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		add("server.addr port must be 1-65535, got %q", port)
+	}
+	if s.MaxConcurrentRuns <= 0 {
+		add("server.max_concurrent_runs must be > 0, got %d", s.MaxConcurrentRuns)
+	}
+	if s.QueueSize < 0 {
+		add("server.queue_size must be >= 0, got %d", s.QueueSize)
+	}
+	if s.RunTimeoutSeconds <= 0 {
+		add("server.run_timeout_seconds must be > 0, got %d", s.RunTimeoutSeconds)
+	}
+	if s.ShutdownSeconds <= 0 {
+		add("server.shutdown_seconds must be > 0, got %d", s.ShutdownSeconds)
+	}
+	if strings.TrimSpace(s.APIKeysEnv) == "" {
+		add("server.api_keys_env is required")
+	}
+	for name, tenant := range s.Tenants {
+		if !tenantNameRE.MatchString(name) {
+			add("server.tenants[%q] name must match %s", name, tenantNameRE.String())
+		}
+		if name == reservedLocalTenant {
+			add("server.tenants[%q] is reserved for dev-local mode", name)
+		}
+		if len(tenant.AllowedRoots) == 0 {
+			add("server.tenants[%q].allowed_roots must not be empty", name)
+		}
+		for i, root := range tenant.AllowedRoots {
+			if strings.TrimSpace(root) == "" {
+				add("server.tenants[%q].allowed_roots[%d] is empty", name, i)
+			}
+		}
+	}
 }
 
 // validHTTPURL reports whether raw is an absolute http/https URL with a host.

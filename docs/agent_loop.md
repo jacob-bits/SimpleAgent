@@ -22,7 +22,7 @@
    ↓
 Agent.Run(ctx, question)
    ↓  system prompt + user question
-llm.Completer.Complete()
+llm.Completer.CompleteResult()
    ↓  raw string
 ParseStep(raw)
    ↓  Step / *ParseError
@@ -94,7 +94,7 @@ internal/agent/
 ├── observation.go     # 工具结果渲染、observation 格式与转义
 ├── signature.go       # canonicalSignature
 ├── similarity.go      # observation 归一化与 no_progress
-├── trace.go           # TraceEvent、TraceFunc、WithTrace
+├── trace.go           # Event、EventSink、WithTrace
 ├── agent_test.go
 ├── prompt_test.go
 ├── observation_test.go
@@ -150,11 +150,11 @@ config.Validate() 负责完整配置校验；agent.New() 仍会重新校验运�
 
 ~~~go
 type Completer interface {
-    Complete(ctx context.Context, messages []llm.Message) (string, error)
+    CompleteResult(ctx context.Context, messages []llm.Message) (llm.Result, error)
 }
 ~~~
 
-llm.Client 已实现该接口。Agent 只关心返回的字符串，不直接读取 Result.Usage 或 ReasoningContent；token/reasoning trace 由 LLM Adapter 自己负责。
+llm.Client 已实现该接口。Agent 用 `Content` 解析步骤，并把每次调用的 `Usage` 累加进 `Result.Usage`；`ReasoningContent` 仍由 LLM Adapter 负责，不进入 Agent 逻辑。
 
 ### 4.3 Agent、New 与 Run
 
@@ -164,7 +164,7 @@ type Agent struct {
     llm          Completer
     tools        tool.Registry
     systemPrompt string
-    trace        TraceFunc
+    trace        EventSink
 }
 
 func New(
@@ -189,7 +189,7 @@ New 不调用 LLM、不执行工具、不访问网络。
 Run 的性质：
 
 - 每次调用拥有独立的历史、重复计数、无进展基准和取消树，不共享可变循环状态。
-- Agent 可复用；并发调用 Run 时，Completer、Registry 和 TraceFunc 必须自身并发安全。
+- Agent 可复用；并发调用 Run 时，Completer、Registry 和 EventSink 必须自身并发安全。
 - Run 不做 stdin/stdout/stderr IO。
 - parent 必须非 nil；nil 返回普通用法错误，不进入循环。
 - 空问题在进入循环前拒绝，返回 ErrEmptyQuestion 和零值 Result。
@@ -212,9 +212,11 @@ const (
 )
 
 type Result struct {
-    Answer string
-    Steps  int
-    Reason StopReason
+    Answer   string
+    Steps    int
+    Reason   StopReason
+    Usage    llm.Usage
+    Duration time.Duration
 }
 ~~~
 
@@ -225,6 +227,8 @@ type Result struct {
 | Answer | 仅 StopFinalAnswer 非空；失败时为空 |
 | Steps | 终止/成功时所在的 1-based 轮次；预算或取消发生在 LLM 调用前时仍记该轮；不是工具调用次数 |
 | Reason | 成功或失败的原因 |
+| Usage | 本次 Run 所有 LLM 调用的 token 汇总；失败前已发生的调用仍计入 |
+| Duration | Run 的墙钟耗时；输入非法（空问题或 nil context）时为零 |
 
 成功时 Run 返回 Result{Answer, Steps, StopFinalAnswer} 和 nil error；其余所有 Result 都伴随非 nil error。
 
@@ -233,7 +237,7 @@ type Result struct {
 ~~~go
 type Option func(*Agent)
 
-func WithTrace(fn TraceFunc) Option
+func WithTrace(fn EventSink) Option
 ~~~
 
 Trace 设计见第 13 节。默认 nil，不产生任何 trace 开销。
@@ -308,7 +312,9 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
             return a.finish(Result{Steps: step, Reason: StopHistoryBudget}, err)
         }
 
-        raw, err := a.llm.Complete(runCtx, messages)
+        completion, err := a.llm.CompleteResult(runCtx, messages)
+        raw := completion.Content
+        usage = addUsage(usage, completion.Usage)
         if err != nil {
             if reason, ctxErr := contextStop(parent, runCtx); ctxErr != nil {
                 return a.finish(Result{Steps: step, Reason: reason}, ctxErr)
@@ -915,17 +921,18 @@ JSON 包装有三个好处：
 ### 13.1 类型
 
 ~~~go
-type TraceKind string
+type EventKind string
 
 const (
-    TraceStep    TraceKind = "step"
-    TraceTool    TraceKind = "tool"
-    TraceControl TraceKind = "control"
-    TraceStop    TraceKind = "stop"
+    EventStep    EventKind = "step"
+    EventTool    EventKind = "tool"
+    EventControl EventKind = "control"
+    EventStop    EventKind = "stop"
 )
 
-type TraceEvent struct {
-    Kind        TraceKind
+type Event struct {
+    RunID       string
+    Kind        EventKind
     Step        int
     Thought     string
     Action      string
@@ -938,9 +945,9 @@ type TraceEvent struct {
     Err         error
 }
 
-type TraceFunc func(TraceEvent)
+type EventSink func(Event)
 
-func WithTrace(fn TraceFunc) Option
+func WithTrace(fn EventSink) Option
 ~~~
 
 ### 13.2 事件
@@ -952,9 +959,9 @@ func WithTrace(fn TraceFunc) Option
 | control | 追加 min_steps 控制消息后 | Step、Control |
 | stop | 每次 Run 返回前 | Step、StopReason、Err |
 
-- TraceStep 在 final 被延后时也会发出，Final=true 表示模型选择了最终答案，不代表已被接受。
-- TraceTool 在 no_progress 检查前发出，因此即使随后终止，仍能看到最后一条 observation。
-- TraceStop 成功时也发出，Err=nil、StopReason=final_answer。
+- EventStep 在 final 被延后时也会发出，Final=true 表示模型选择了最终答案，不代表已被接受。
+- EventTool 在 no_progress 检查前发出，因此即使随后终止，仍能看到最后一条 observation。
+- EventStop 成功时也发出，Err=nil、StopReason=final_answer。
 - 空问题在 Run 入口返回，不属于循环，不产生 trace。
 
 ### 13.3 截断
@@ -1077,7 +1084,7 @@ go test ./internal/agent -cover
 - [x] Prompt 只包含工具 name、description 和 Input Schema，不包含策略字段。
 - [x] 零工具 Agent 可构造并直接回答。
 - [x] 空问题返回 ErrEmptyQuestion，不调用 LLM。
-- [x] TraceStep/TraceTool/TraceControl/TraceStop 事件按约定发出。
+- [x] EventStep/EventTool/EventControl/EventStop 事件按约定发出。
 - [x] Agent 不直接写 stdout/stderr。
 - [x] go test ./...、go test -race ./...、go vet ./...、gofmt -l . 全部通过。
 - [x] 单元测试不依赖真实 LLM、网络或外部文件。
@@ -1104,7 +1111,7 @@ go test ./internal/agent -cover
 
 1. Agent 位于 internal/agent，公开 New 和 Run，使用 config.AgentConfig。
 2. Completer 使用 llm.Message；Registry 使用 tool.Registry。
-3. Agent 不直接写 stdout/stderr；trace 通过 TraceFunc 发出。
+3. Agent 不直接写 stdout/stderr；trace 通过 EventSink 发出。
 4. 最后一轮 action 不执行工具，直接 max_steps。
 5. HistoryBytes 使用 UTF-8 字节数；配置字段 MaxHistoryChars 名称保留。
 6. no_progress 只比较 observation body；短文本只做完全相等判断。
@@ -1123,7 +1130,7 @@ go test ./internal/agent -cover
 | # | 问题 | 决策 |
 |---|---|---|
 | 1 | 最后一轮 action | 安全优先，不执行工具 |
-| 2 | Trace 输出方式 | 结构化 TraceFunc + CLI 格式化 |
+| 2 | Trace 输出方式 | 结构化 EventSink + CLI 格式化 |
 | 3 | Observation 正文 | JSON 包装 |
 | 4 | 历史预算单位 | UTF-8 字节 |
 | 5 | 空问题校验 | Agent + CLI 两层校验 |

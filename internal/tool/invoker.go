@@ -10,6 +10,8 @@ import (
 	"math"
 	"sync"
 	"time"
+
+	"simpleagent/internal/run"
 )
 
 // Invoker applies parameter validation, defaults, rate limits, budget checks,
@@ -62,7 +64,7 @@ func NewInvoker(opts ...InvokerOption) *Invoker {
 // Model-visible failures (invalid arguments, rate limit, budget) are returned
 // as a failed ToolResult with a nil Go error. Context cancellation and
 // internal contract violations are returned as Go errors.
-func (i *Invoker) Invoke(ctx context.Context, t Tool, def ToolDefinition, input json.RawMessage) (ToolResult, error) {
+func (i *Invoker) Invoke(ctx context.Context, t Tool, def ToolDefinition, call run.Call, input json.RawMessage) (ToolResult, error) {
 	if t == nil {
 		return ToolResult{}, errors.New("tool is nil")
 	}
@@ -93,7 +95,7 @@ func (i *Invoker) Invoke(ctx context.Context, t Tool, def ToolDefinition, input 
 	defer cancel()
 
 	start := i.currentTime()
-	result, err := t.Execute(runCtx, normalized)
+	result, err := t.Execute(runCtx, call, normalized)
 	elapsed := i.currentTime().Sub(start)
 	if err != nil {
 		return ToolResult{}, err

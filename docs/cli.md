@@ -89,7 +89,7 @@ cmd/agent/
 
 internal/cli/
 ├── cli.go               # Run、flag、配置覆盖、依赖装配、输出
-├── trace.go             # TraceEvent -> stderr 文本
+├── trace.go             # Event -> stderr 文本
 └── cli_test.go          # 单元测试 + httptest 端到端
 
 examples/
@@ -166,7 +166,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 | 码 | 含义 | 典型场景 |
 |---:|---|---|
-| 0 | 成功或显示 help | Agent 以 `final_answer` 结束；`-h` |
+| 0 | 成功或显示 help | Agent 以 `final_answer` 结束；`-h`；`-version` |
 | 1 | 运行失败 | LLM/解析/超时/取消/输出写失败 |
 | 2 | 用法或启动期失败 | flag 错误、空问题、配置错误、根目录错误、构造 Agent 失败 |
 
@@ -187,9 +187,9 @@ Usage: agent [flags] [question]
 
 Run one ReAct question through the configured LLM and tools.
 
-If no question argument is provided and stdin is not a terminal, the entire
-stdin is read as the question (maximum 64 KiB). Positional arguments take
-precedence over stdin.
+If no question argument is provided and stdin is not a terminal, stdin is read
+as the question (maximum 64 KiB after trimming whitespace). Positional
+arguments take precedence over stdin.
 
 Flags:
   -allowed-root string
@@ -260,6 +260,7 @@ Examples:
 | `-verbose` | bool | `agent.verbose` | 保留配置值 | 支持 `-verbose=false` |
 | `-allowed-root` | string | `tools.allowed_root` | 保留配置值 | 相对路径基于进程 cwd |
 | `-max-file-bytes` | int64 | `tools.max_file_bytes` | 保留配置值 | >0 |
+| `-version` | bool | 无 | 正常运行 | 打印 `agent <版本> (commit, built)` 后退出 0，不读配置 |
 
 不暴露为 flag 的配置只有密钥相关字段：
 
@@ -365,17 +366,19 @@ case err != nil:
 
 问题来源按固定优先级：
 
-1. 位置参数存在：用单个空格拼接、`strings.TrimSpace`；结果非空则使用。
+1. 位置参数存在：用单个空格拼接、`strings.TrimSpace`；结果非空且不超过上限则使用，超限返回 usage 错误。
 2. 位置参数存在但拼接后为空：usage 错误，不读取 stdin。
 3. 没有位置参数：
    - `stdin` 为 nil，或者 `*os.File` 的 `ModeCharDevice` 表明是终端：usage 错误，不阻塞等待。
-   - 否则读取 stdin，最多 `64 KiB`；读取错误、超限或 trim 后为空都返回 usage 错误。
+   - 否则读取 stdin，读取上界为 `2 × DefaultMaxInputBytes`（仅作内存护栏）；trim 后为空或超过上限都返回 usage 错误。
 4. 位置参数和 stdin 同时存在：位置参数优先，stdin 忽略。
+
+上限统一为 **`strings.TrimSpace` 之后的 UTF-8 字节数 ≤ `config.DefaultMaxInputBytes`（64 KiB）**，与 HTTP 服务端共用同一常量；位置参数路径同样受限。
 
 终端检测只在 stdin 是 `*os.File` 时进行；测试传入 `strings.Reader` 时视为管道。
 
 ~~~go
-const maxQuestionBytes = 64 << 10
+const maxQuestionReadBytes = 2 * config.DefaultMaxInputBytes
 
 func resolveQuestion(stdin io.Reader, positional []string) (string, error) {
     if len(positional) > 0 {
@@ -383,23 +386,37 @@ func resolveQuestion(stdin io.Reader, positional []string) (string, error) {
         if question == "" {
             return "", errQuestionRequired
         }
+        if err := checkQuestionSize(question); err != nil {
+            return "", err
+        }
         return question, nil
     }
     if stdin == nil || isTerminal(stdin) {
         return "", errQuestionRequired
     }
-    data, err := io.ReadAll(io.LimitReader(stdin, maxQuestionBytes+1))
+    data, err := io.ReadAll(io.LimitReader(stdin, maxQuestionReadBytes+1))
     if err != nil {
         return "", fmt.Errorf("read question from stdin: %w", err)
     }
-    if len(data) > maxQuestionBytes {
-        return "", fmt.Errorf("question from stdin exceeds %d bytes", maxQuestionBytes)
+    if len(data) > maxQuestionReadBytes {
+        return "", fmt.Errorf("question from stdin exceeds %d bytes", maxQuestionReadBytes)
     }
     question := strings.TrimSpace(string(data))
     if question == "" {
         return "", errQuestionRequired
     }
+    if err := checkQuestionSize(question); err != nil {
+        return "", err
+    }
     return question, nil
+}
+
+// checkQuestionSize enforces the shared limit on the trimmed question.
+func checkQuestionSize(question string) error {
+    if len(question) > config.DefaultMaxInputBytes {
+        return fmt.Errorf("question exceeds %d bytes after trimming whitespace", config.DefaultMaxInputBytes)
+    }
+    return nil
 }
 ~~~
 
@@ -499,20 +516,21 @@ LLM 构造不做网络请求；API Key 为空只在启动成功后给出 warning
 
 ### 8.1 启用条件
 
-- 最终 `cfg.Agent.Verbose == true` 时，构造 `agent.WithTrace(newTraceFunc(stderr))`。
+- 最终 `cfg.Agent.Verbose == true` 时，构造 `agent.WithTrace(newEventSink(stderr))`。
 - `-verbose=false` 或配置 false：不传 trace，Agent 没有 trace 开销。
 - CLI 不读取环境变量单独开启 trace。
 
 ### 8.2 行格式
 
 ~~~text
-trace step=1 thought="read the file" action="read_file" input="{\"path\":\"examples/notes.txt\"}" final=false
-trace tool step=1 action="read_file" status=ok observation="{\"output\":\"...\"}"
-trace step=2 thought="done" action="" input="" final=true
-trace stop reason=final_answer steps=2
+trace run=9f2c41d0 step=1 thought="read the file" action="read_file" input="{\"path\":\"examples/notes.txt\"}" final=false
+trace run=9f2c41d0 tool step=1 action="read_file" status=ok observation="{\"output\":\"...\"}"
+trace run=9f2c41d0 step=2 thought="done" action="" input="" final=true
+trace run=9f2c41d0 stop reason=final_answer steps=2
 ~~~
 
-- 每个 `TraceEvent` 一行。
+- 每个 `Event` 一行。
+- `run=` 是本次运行的随机 id（128 位，CLI 每次启动生成一次），同一运行的所有事件共享同一个值；为空时省略该字段。
 - 字符串字段用 `%q`，避免换行、控制字符和 ANSI 序列破坏日志。
 - `status` 只输出 `ok`/`error`，不加引号。
 - `trace stop` 的错误用 `error=%q` 输出。
@@ -521,12 +539,12 @@ trace stop reason=final_answer steps=2
 
 ### 8.3 事件映射
 
-| TraceKind | 输出 |
+| EventKind | 输出 |
 |---|---|
-| `step` | `trace step=... thought=... action=... input=... final=...` |
-| `tool` | `trace tool step=... action=... status=... observation=...` |
-| `control` | `trace control step=... text=...` |
-| `stop` | `trace stop reason=... steps=... [error=...]` |
+| `step` | `trace run=... step=... thought=... action=... input=... final=...` |
+| `tool` | `trace run=... tool step=... action=... status=... observation=...` |
+| `control` | `trace run=... control step=... text=...` |
+| `stop` | `trace run=... stop reason=... steps=... [error=...]` |
 
 ## 9. 错误与退出码
 
@@ -698,9 +716,9 @@ README 至少包含：
 7. 不使用 `-api-key`；空 Key 允许启动，但输出一次 warning；401 为运行错误。
 8. verbose 由最终 `agent.verbose` 决定；关闭时不安装 trace。
 9. 成功答案写 stdout，trace/warning/错误写 stderr。
-10. trace 使用现有 `TraceEvent`，不做二次展开。
+10. trace 使用现有 `Event`，不做二次展开。
 11. 测试使用 `httptest` + `t.TempDir()`，不依赖外网。
-12. 问题来源优先级：位置参数 > 非终端 stdin > usage 错误；stdin 上限 64 KiB；终端 stdin 不阻塞。
+12. 问题来源优先级：位置参数 > 非终端 stdin > usage 错误；两者都按 trim 后 64 KiB 限制；终端 stdin 不阻塞。
 13. 不提供 shell completion、man page 或交互式 REPL。
 
 ### 14.2 评审结果

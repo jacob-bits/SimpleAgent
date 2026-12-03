@@ -20,5 +20,13 @@
   "tools": {
     "allowed_root": ".",
     "max_file_bytes": 65536
+  },
+  "server": {
+    "addr": "127.0.0.1:8080",
+    "max_concurrent_runs": 4,
+    "queue_size": 32,
+    "run_timeout_seconds": 120,
+    "shutdown_seconds": 15,
+    "api_keys_env": "SIMPLEAGENT_API_KEYS"
   }
 }

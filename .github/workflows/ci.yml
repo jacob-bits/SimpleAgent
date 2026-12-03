@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 主检查：格式 -> 静态分析 -> 构建 -> 竞态测试 + 覆盖率
+  # 主检查（下限）：格式 -> 静态分析 -> 构建 -> 竞态测试 + 覆盖率
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -29,19 +29,14 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          # 以 go.mod 声明的版本为准，顺带验证"Go 1.22+ 可用"这个承诺
+          # 下限来自 go.mod：这里验证"声明的下限真的能构建"
           go-version-file: go.mod
-          # 当前零依赖、没有 go.sum，缓存没有收益；引入模块依赖后改成 cache: true
-          cache: false
+          # 有 go.sum 后缓存模块下载，省掉每次 job 的重复拉取
+          cache: true
 
       - name: Check formatting
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "::error::以下文件未格式化，请在本地运行 gofmt -w ."
-            echo "$unformatted"
-            exit 1
-          fi
+        # 与本地共用同一条命令，避免两处规则漂移
+        run: make fmt
 
       - name: go vet
         run: go vet ./...
@@ -49,11 +44,50 @@ jobs:
       - name: go build
         run: go build ./...
 
+      - name: go mod tidy
+        # 依赖变更必须落在 go.mod/go.sum 里，不允许"本地能构建、CI 才炸"
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: Dependency manifest check
+        # 每个非主模块都必须在 docs/dependency_policy.md §4 登记
+        run: |
+          missing=0
+          for mod in $(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all); do
+            if ! grep -qF -- "$mod" docs/dependency_policy.md; then
+              echo "::error::$mod is missing from docs/dependency_policy.md §4"
+              missing=1
+            fi
+          done
+          exit $missing
+
       - name: go test
         run: go test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
 
-      - name: Coverage summary
-        run: go tool cover -func=coverage.out | tail -n 1
+      - name: Coverage gate
+        run: make cover
+
+  # 最新稳定版兼容性：与下限分开跑，工具链问题不与代码问题混在一起
+  test-stable:
+    name: Test (stable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race -shuffle=on -count=1 ./...
 
   # 静态检查：独立 job，失败原因可与测试区分；job 名即 ruleset required check 的 context
   lint:
@@ -68,12 +102,34 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
+
+  # 依赖与标准库漏洞扫描：数据来自 Go 漏洞库，需要联网
+  vulnerability:
+    name: Vulnerability
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          # 扫描跑在最新稳定版上：go.mod 的下限不再享有 Go 的安全修复，
+          # 用下限扫会一直报已修好的标准库漏洞（见 ADR-0006）
+          go-version: stable
+          cache: false
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
 
   # 跨平台编译检查：readfile 里有 //go:build unix 的测试文件，平台差异值得盯住
   build:
@@ -93,7 +149,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: go build
         run: go build ./...

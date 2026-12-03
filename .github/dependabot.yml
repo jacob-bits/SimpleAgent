@@ -1,0 +1,23 @@
+# 只做"有新版本就开 PR"，合并仍走人工评审与门禁。
+# 升级顺序：Action 与模块依赖都进 dev，再由发布 PR 进 main。
+version: 2
+updates:
+  # 当前零依赖，引入第一个模块依赖后自动生效
+  - package-ecosystem: gomod
+    directory: "/"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+
+  # Action 版本单独跟踪，提交信息与模块依赖区分开
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci(deps)"

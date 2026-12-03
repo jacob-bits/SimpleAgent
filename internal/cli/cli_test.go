@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"simpleagent/internal/config"
 )
 
 const (
@@ -210,7 +212,14 @@ func TestRunEmptyQuestion(t *testing.T) {
 }
 
 func TestRunStdinTooLarge(t *testing.T) {
-	code, _, stderr := runCLI(context.Background(), nil, strings.Repeat("x", maxQuestionBytes+1))
+	code, _, stderr := runCLI(context.Background(), nil, strings.Repeat("x", config.DefaultMaxInputBytes+1))
+	if code != exitUse || !strings.Contains(stderr, "exceeds") {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestRunArgvTooLarge(t *testing.T) {
+	code, _, stderr := runCLI(context.Background(), []string{strings.Repeat("x", config.DefaultMaxInputBytes+1)}, "")
 	if code != exitUse || !strings.Contains(stderr, "exceeds") {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -278,9 +287,10 @@ func TestRunVerboseTrace(t *testing.T) {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	for _, want := range []string{
-		"trace step=1",
-		"trace tool step=1",
-		"trace stop reason=final_answer",
+		"trace run=",
+		"step=1",
+		"tool step=1",
+		"stop reason=final_answer",
 	} {
 		if !strings.Contains(stderr, want) {
 			t.Fatalf("stderr missing %q: %s", want, stderr)
@@ -470,5 +480,18 @@ func TestRunMissingAPIKeyWarning(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "warning: no LLM API key configured") {
 		t.Fatalf("stderr = %q, want warning", stderr)
+	}
+}
+
+func TestVersionFlag(t *testing.T) {
+	code, stdout, stderr := runCLI(context.Background(), []string{"-version"}, "")
+	if code != exitOK {
+		t.Fatalf("code = %d, want %d (stderr: %s)", code, exitOK, stderr)
+	}
+	if !strings.HasPrefix(stdout, "agent ") || !strings.Contains(stdout, "commit") {
+		t.Fatalf("stdout = %q, want the build version line", stdout)
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want empty", stderr)
 	}
 }

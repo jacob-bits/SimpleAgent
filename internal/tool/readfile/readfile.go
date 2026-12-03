@@ -1,5 +1,5 @@
 // Package readfile implements the read_file tool: a read-only, UTF-8 text
-// file reader constrained to a single allowed root.
+// file reader constrained to one or more allowed roots supplied per call.
 package readfile
 
 import (
@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 )
 
@@ -41,35 +42,16 @@ var (
 
 // Tool is the read_file implementation.
 type Tool struct {
-	root     string
 	maxBytes int64
 	def      tool.ToolDefinition
 }
 
-// New creates a read_file tool. The allowed root is resolved and verified at
-// construction time so configuration mistakes fail at startup.
-func New(allowedRoot string, maxFileBytes int64) (*Tool, error) {
-	if strings.TrimSpace(allowedRoot) == "" {
-		return nil, errors.New("allowed root is required")
-	}
+// New creates a read_file tool. Allowed roots are supplied per call through
+// run.Call, so one instance can serve runs with different roots. Use
+// ValidateRoot at startup to fail fast on configuration mistakes.
+func New(maxFileBytes int64) (*Tool, error) {
 	if maxFileBytes <= 0 {
 		return nil, errors.New("max file bytes must be > 0")
-	}
-
-	abs, err := filepath.Abs(allowedRoot)
-	if err != nil {
-		return nil, fmt.Errorf("resolve allowed root: %w", err)
-	}
-	root, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return nil, fmt.Errorf("resolve allowed root: %w", err)
-	}
-	info, err := os.Stat(root)
-	if err != nil {
-		return nil, fmt.Errorf("stat allowed root: %w", err)
-	}
-	if !info.IsDir() {
-		return nil, errors.New("allowed root is not a directory")
 	}
 
 	meta := tool.NewToolMetadata(toolName, toolVersion, toolDescription, tool.CategoryFile)
@@ -110,7 +92,43 @@ func New(allowedRoot string, maxFileBytes int64) (*Tool, error) {
 		return nil, fmt.Errorf("invalid read_file definition: %w", err)
 	}
 
-	return &Tool{root: root, maxBytes: maxFileBytes, def: def}, nil
+	return &Tool{maxBytes: maxFileBytes, def: def}, nil
+}
+
+// ValidateRoot resolves and verifies one allowed root. Call it at startup so a
+// bad configuration fails before any tool runs.
+func ValidateRoot(root string) error {
+	_, err := resolveRoots([]string{root})
+	return err
+}
+
+func resolveRoots(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("allowed root is required")
+	}
+	roots := make([]string, 0, len(raw))
+	for _, candidate := range raw {
+		if strings.TrimSpace(candidate) == "" {
+			return nil, errors.New("allowed root is required")
+		}
+		abs, err := filepath.Abs(candidate)
+		if err != nil {
+			return nil, fmt.Errorf("resolve allowed root: %w", err)
+		}
+		root, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return nil, fmt.Errorf("resolve allowed root: %w", err)
+		}
+		info, err := os.Stat(root)
+		if err != nil {
+			return nil, fmt.Errorf("stat allowed root: %w", err)
+		}
+		if !info.IsDir() {
+			return nil, errors.New("allowed root is not a directory")
+		}
+		roots = append(roots, root)
+	}
+	return roots, nil
 }
 
 // Definition returns the immutable tool definition.
@@ -125,11 +143,11 @@ func (t *Tool) Definition() tool.ToolDefinition {
 }
 
 // Execute reads one file and returns a normalized ToolResult.
-func (t *Tool) Execute(ctx context.Context, input json.RawMessage) (tool.ToolResult, error) {
+func (t *Tool) Execute(ctx context.Context, call run.Call, input json.RawMessage) (tool.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return tool.ToolResult{}, err
 	}
-	if t == nil || t.root == "" || t.maxBytes <= 0 {
+	if t == nil || t.maxBytes <= 0 {
 		return tool.ToolResult{}, errors.New("read_file tool is not initialized")
 	}
 
@@ -141,7 +159,13 @@ func (t *Tool) Execute(ctx context.Context, input json.RawMessage) (tool.ToolRes
 		return tool.ToolResult{}, err
 	}
 
-	real, err := t.resolve(in.Path)
+	roots, err := resolveRoots(call.Roots)
+	if err != nil {
+		//nolint:nilerr // 工具失败以 ToolResult 返回给模型，不终止 Agent
+		return tool.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+
+	real, err := resolve(roots, in.Path)
 	if err != nil {
 		//nolint:nilerr // 工具失败以 ToolResult 返回给模型，不终止 Agent
 		return tool.ToolResult{Success: false, Error: err.Error()}, nil
@@ -240,31 +264,45 @@ func (t *Tool) readFile(path string) (string, error) {
 	return string(data), nil
 }
 
-func (t *Tool) resolve(raw string) (string, error) {
+func resolve(roots []string, raw string) (string, error) {
 	if strings.TrimSpace(raw) == "" {
 		return "", errPathRequired
 	}
 
-	candidate := raw
-	if !filepath.IsAbs(candidate) {
-		candidate = filepath.Join(t.root, candidate)
-	}
-	candidate = filepath.Clean(candidate)
+	var lastErr error
+	escaped := false
+	for _, root := range roots {
+		candidate := raw
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(root, candidate)
+		}
+		candidate = filepath.Clean(candidate)
 
-	// First check: lexical containment, without touching the filesystem.
-	if !withinRoot(t.root, candidate) {
+		// First check: lexical containment, without touching the filesystem.
+		if !withinRoot(root, candidate) {
+			escaped = true
+			continue
+		}
+
+		// Second check: resolve symlinks, then re-check the real path.
+		real, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			lastErr = openErr(err)
+			continue
+		}
+		if !withinRoot(root, real) {
+			escaped = true
+			continue
+		}
+		return real, nil
+	}
+	if lastErr != nil {
+		return "", lastErr
+	}
+	if escaped {
 		return "", errors.New("path escapes allowed_root")
 	}
-
-	// Second check: resolve symlinks, then re-check the real path.
-	real, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return "", openErr(err)
-	}
-	if !withinRoot(t.root, real) {
-		return "", errors.New("path escapes allowed_root")
-	}
-	return real, nil
+	return "", openErr(fs.ErrNotExist)
 }
 
 func withinRoot(root, path string) bool {

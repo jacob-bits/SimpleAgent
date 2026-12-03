@@ -11,7 +11,7 @@
 
 从"函数"到"服务"，缺的不是 HTTP 框架，而是三个中心：
 
-1. **运行上下文**——现在所有可配置项（root、模型、预算、工具集、system prompt）都在构造期绑定到进程；
+1. **运行上下文**——模型、预算、工具集、system prompt 仍绑定在构造期；root 已随 `run.Call` 下移到调用期；
 2. **运行状态与事件日志**——现在 messages 是 Run 内的局部切片，trace 是截断后写 stderr 的字符串，进程退出即丢失；
 3. **执行边界**——工具的沙箱、认证、审批目前只是注册期三个 bool，没有任何运行时实现。
 
@@ -26,17 +26,17 @@ HTTP、数据库、指标是围绕这三者的管线。**先加 HTTP 而不先�
 | 类别 | 内容 |
 |---|---|
 | 已经可用 | 配置加载与校验、ReAct 循环与 7 类终止守卫、工具契约与参数校验、read_file 边界、CLI 与退出码、httptest 端到端、CI（race/shuffle/gofmt/vet）、parser fuzz |
-| 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`TraceEvent`（截断、无 run id）、`Usage`（LLM 层有，Agent 层丢弃） |
+| 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`Event`（截断；只有 run id，无 seq/时间戳/持久化）、`Usage`（已按 Run 累计；成本与账本未做） |
 | 只有设计稿 | MCP 客户端（docs/mcp.md）、LLM 重试/流式、人工审批 |
 | 完全缺失 | HTTP/API 契约、会话与运行状态、持久化、认证授权、多租户、队列与背压、结构化日志/指标/追踪、部署物、评测体系 |
 
 关键代码事实（后文反复引用）：
 
 - `agent.New` 一次性绑定 `cfg`、`registry`、`systemPrompt`，`Agent` 无 run 级状态（agent.go:93-109）。
-- `readfile.New` 在构造期解析并锁定唯一 `AllowedRoot`，一个进程只能服务一个根目录（readfile.go:51-73）。
+- `readfile.New` 不再绑定根目录：根目录随 `run.Call` 在调用期传入，一个实例可服务多个根（readfile.go）。
 - `Invoker` 的限流窗口以工具名为 key，`Budget` 由 Invoker 持有，都是进程级（invoker.go:17-22, 78-86）。
 - `llm.Complete` 丢掉 `CompleteResult` 的 usage/finish_reason，Agent 无法做 token 账本（client.go:99-105）。
-- `TraceEvent` 对 thought/observation 做 200/256 rune 截断，是**调试信号**，不能充当审计记录（trace.go:13-35）。
+- `Event` 对 thought/observation 做 200/256 rune 截断，是**调试信号**，不能充当审计记录（trace.go:13-35）。
 - `main` 用 signal 直接 cancel context：CLI 正确，服务端会把进行中的 Run 打断且不落状态（main.go:13-21）。
 
 ## 2. 三个缺失的中心
@@ -88,7 +88,7 @@ queued -> running -> (waiting_approval | waiting_tool) -> succeeded
 
 - `run_events(run_id, seq, type, ts, payload)` 只追加，`seq` 每 Run 单调递增；
 - 状态迁移与事件追加在**同一个事务**里，事件流是唯一的真相源，`runs` 表只是当前状态的物化视图；
-- 事件类型直接继承现有 TraceKind（step/tool/control/stop）并扩展：`run.started`、`llm.requested`、`llm.completed`、`approval.requested`、`run.finished`；
+- 事件类型直接继承现有 EventKind（step/tool/control/stop）并扩展：`run.started`、`llm.requested`、`llm.completed`、`approval.requested`、`run.finished`；
 - 流式客户端用 `Last-Event-ID` 断线重连，从任意 seq 回放，不需要额外的"会话恢复"设计。
 
 ### 2.3 执行边界：从"声明"到"强制"
@@ -197,7 +197,7 @@ type Executor interface {
 
 | 缺口 | 为什么 | P |
 |---|---|---|
-| HTTP server（Go 1.22 ServeMux 足够） | 不需要引入 web 框架 | P0 |
+| HTTP server | 已用 `net/http` 落地；路由层确定改用 chi，见 [stack.md](stack.md) §1 决策 7 | P0 |
 | 中间件链（recover/request-id/超时/鉴权/限流/访问日志/指标） | 健壮性的主要落点 | P0 |
 | 配置分层（env 覆盖、12-factor） | 现在只有 JSON 文件 + flag，容器化不便 | P1 |
 | 部署物（Dockerfile、健康探针） | 无法交付 | P1 |
@@ -313,7 +313,7 @@ GET  /healthz  /readyz  /metrics
 
 "业务失败不是传输失败"是这张表里最容易做错的一行。
 
-事件类型（继承并扩展现有 TraceKind）：
+事件类型（继承并扩展现有 EventKind）：
 
 ```text
 run.queued | run.started | step.started | llm.requested | llm.completed
@@ -325,22 +325,24 @@ run.finished | run.canceled
 
 ### Phase 0 — 立缝（无行为变化，3~5 天）
 
-- `RunContext/RunSpec` 从 Agent/readfile 构造期移到 Run 调用期；
-- `TraceEvent` 升级为 `Event{run_id, seq, ts, type, data}` + `EventSink`（stderr sink 保持 CLI 不变）；
-- Agent 接收并按 Run 累计 `Usage`，`Result` 增加 usage/cost/duration；
+- `RunContext/RunSpec` 从 Agent/readfile 构造期移到 Run 调用期（已完成）；
+- 事件模型扩展为 `Event{run_id, seq, ts, type, data}` + `EventSink`（run id 已就位，缺 seq/ts；stderr sink 保持 CLI 不变）；
+- Agent 接收并按 Run 累计 `Usage`，`Result` 增加 usage/duration（已完成；cost 需定价表，属 P1）；
 - 现有测试不改断言全绿，CLI 输出逐字节不变。
 
 **验收**：`make check` 通过；CLI 行为零变化；新增的 context 参数有单元测试。
 
 ### Phase 1 — 可并发的单实例服务
 
-- `cmd/server` + `internal/api`（Go 1.22 ServeMux，不引框架）；
-- 中间件：recover、request-id、访问日志、超时、静态 API Key 鉴权、指标；
-- `run.Manager`：状态机、信号量准入、每租户并发上限、取消；
-- `store` 接口 + 内存实现；SSE 按步推送；
-- `/healthz`、`/readyz`、`/metrics`；优雅关闭（停止接入 → 排空 → 落终态）。
+> 实施设计见 [phase1.md](phase1.md)；以下只保留阶段目标，细节以设计稿为准。
 
-**验收**：100 并发 Run 无 goroutine 泄漏（goleak）；取消在 1 秒内生效；关闭时不丢终态。
+- `cmd/server` + `internal/api`（Go 1.22 ServeMux，不引框架）；
+- 中间件：recover、request-id、访问日志、超时、静态 API Key 鉴权；
+- `internal/runmgr`：状态机、信号量准入、取消；
+- 内存态 Record；SSE 按步推送；
+- `/healthz`、`/readyz`；优雅关闭（停止接入 → 排空 → 落终态）。`/metrics` 留到 Phase 2。
+
+**验收**：100 并发 Run 在 `-race` 下无竞态；取消在 1 秒内生效；关闭时不丢终态。
 
 ### Phase 2 — 持久化与异步
 
@@ -372,18 +374,18 @@ run.finished | run.canceled
 
 **验收**：发布门槛包含任务成功率、平均步数、P95 延迟、单 Run 成本四项回归。
 
-## 8. 必须先定的六个决策
+## 8. 关键决策（2026-12-03 部分已定）
 
-| 决策 | 选项 | 影响 |
+| 决策 | 选项 / 结论 | 影响 |
 |---|---|---|
 | 单租户内部服务 / 多租户 | 多租户要引入 tenant 维度、配额、隔离、审计 | 决定 §3.6 是否 P0 |
 | 同步 HTTP / 异步 Run + SSE | 8 步长任务基本只能异步 | 决定 RunManager 与队列 |
 | 工具执行边界 | 进程内 / 子进程 / 容器 / 远程 | 决定 Executor 与凭据模型 |
-| 依赖政策 | 按 [dependency_policy.md](../dependency_policy.md) 逐项取舍；本表候选都要先登记 | DB 驱动、OTel、Prometheus 是首批会撞线的候选 |
+| 依赖方向 | **已定（2026-12-03）**：Postgres、Prometheus SDK、OpenTelemetry | 按 [dependency_policy.md](../dependency_policy.md) 登记；模块/版本见 [stack.md](stack.md) §6 |
 | 主协议 | 提示词 JSON 继续为主 / 原生 tool calling 为主 | 决定 parser 的命运与失败率 |
-| 存储 | Postgres 单库（推荐起步）/ 加 Redis | 决定队列与限流实现 |
+| 存储 | **已定（2026-12-03）：Postgres 单库，不加 Redis** | 队列用 `SKIP LOCKED`；跨副本限流仍待解 |
 
-建议：先在 ADR 里把前三个定下来，其余可以边做边定。
+已定项见 [stack.md](stack.md) §1；其余边做边定。
 
 ## 9. 不该做的事
 

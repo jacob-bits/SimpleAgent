@@ -4,7 +4,7 @@
 
 ## 1. 原则
 
-标准库优先；"零依赖"是当前状态，不是约束。两条成本放在一起比：
+标准库优先；"零依赖"曾经是事实，现在只是取舍的结果——每引入一个依赖都要走 §3 的登记。两条成本放在一起比：
 
 - **自研**：实现 + 测试 + 安全审查 + 长期跟随上游。小轮子便宜；SQLite、YAML、可观测性这类轮子自研几乎必然出错，且维护期比一次实现长得多。
 - **引入**：依赖树、许可、供应链、跨平台构建、升级迁移。
@@ -43,7 +43,7 @@
 
 1. **提案**：在 §4 清单加一行，状态 `proposed`。必须写清：替我们造哪个轮子、为什么标准库和自研不够、依赖树与许可、构建影响、否决的替代方案。
 2. **报告并等待确认**：清单本身就是给维护者的报告。**维护者确认前，不写 `go.mod`、不进代码。** 只提交清单行的 PR 是合法的提案形态。
-3. **落地**：状态改 `adopted`，同一 PR 更新 `go.mod` / `go.sum` 与本清单；提交信息写动机，不复述 diff。
+3. **落地**：状态改 `adopted`，同一 PR 更新 `go.mod` / `go.sum`、本清单的状态列与 [backend/stack.md](backend/stack.md) §10 的版本快照；提交信息写动机，不复述 diff。
 4. **移除**：状态改 `removed`，保留整行和理由，不删历史——后来的人需要知道为什么拿掉。
 5. **升级**：改清单里的版本列；跨主版本或改变依赖树时按新提案处理。
 6. **门禁**：`go.mod` 的每个 `require` 都必须能在清单里找到 `adopted` 行；未登记的依赖不允许合并。
@@ -52,30 +52,33 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 没有 `require`，无外部模块依赖。
+当前 `go.mod` 只有一个模块依赖：chi（零传递依赖，MIT）。
 
-| 模块 | 版本 | 状态 | 替我们造的轮子 | 否决的替代方案 |
-| --- | --- | --- | --- | --- |
-| — | — | — | 当前无 | — |
+| 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
+| --- | --- | --- | --- |
+| `github.com/go-chi/chi/v5` | `adopted`（2026-12-03 引入，替换 Phase 1 的 ServeMux 路由） | 路由分组、`Mount`、中间件栈、URL 参数；手写要覆盖同样多的边界 | `net/http` ServeMux（中间件逐路由包一层、分组靠前缀拼接）；gin/echo（依赖树与框架耦合更重） |
 
-状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。
+状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
 ### 4.2 工具与 CI 依赖
 
 工具和 CI Action 不经过 `go.mod`，但同属外部依赖：新增或换版本按 §3 登记。
 
-| 工具 | 版本 | 用途 | 状态 |
-| --- | --- | --- | --- |
-| `actions/checkout` | `v7` | CI 检出代码 | `adopted` |
-| `actions/setup-go` | `v7` | CI 安装 Go（版本读 `go.mod`） | `adopted` |
-| `golangci-lint` | `v2.15.0` | 本地与 CI 静态检查 | `adopted` |
-| `golangci/golangci-lint-action` | `v9` | CI 运行 golangci-lint | `adopted` |
+| 工具 | 用途 | 状态 |
+| --- | --- | --- |
+| `actions/checkout` | CI 检出代码 | `adopted` |
+| `actions/setup-go` | CI 安装 Go（版本读 `go.mod`） | `adopted` |
+| `golangci-lint` | 本地与 CI 静态检查 | `adopted` |
+| `golangci/golangci-lint-action` | CI 运行 golangci-lint | `adopted` |
+| `govulncheck` | 依赖与标准库漏洞扫描（CI 的 Vulnerability job） | `adopted` |
 
-`golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 仍是开发机工具，接入 CI 时按同样流程登记。
+工具与 Action 的版本记在 [backend/stack.md](backend/stack.md) §10。
 
-### 4.3 待评估方向
+`golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 由 CI 用 `go install golang.org/x/vuln/cmd/govulncheck@v1.10.0` 安装，不进 `go.mod`。扫描**跑在最新稳定 Go 上**，不跑在 `go.mod` 的下限上：扫的是最新标准库，下限一旦离开安全支持窗口（1.25 就是这么被抬掉的），用下限扫会长期报已修好的漏洞。窗口策略见 [ADR-0006](adr/0006-go-version-policy.md)。版本升级按 §3.5 处理。依赖更新由 `.github/dependabot.yml` 跟踪：`gomod` 与 `github-actions` 每周检查，PR 目标分支是 `dev`。
 
-数据库驱动、OpenTelemetry、Prometheus SDK 是后续后端化最先撞线的三处。列在这里只表示"会撞线"，不构成提案；引入前各自按 §3 走一遍。
+### 4.3 已决策方向（提案待登记）
+
+Postgres（单库，驱动待定）、Prometheus SDK、OpenTelemetry、OIDC（Phase 2）已由 2026-12-03 的[选型清单](backend/stack.md)决策采用，但**尚未登记为提案**。具体模块、版本、许可、依赖树与构建影响在各自提案中补齐；登记并经维护者确认前，不写 `go.mod`、不进代码。
 
 ## 5. 验证
 
@@ -84,7 +87,7 @@ go list -m all | tail -n +2   # 每个非主模块的行都应能对应清单里
 govulncheck ./...             # 工具装在开发机或 CI，不写进 go.mod
 ```
 
-清单为空时第一条命令没有输出。CI 目前不自动核对清单与 `go.mod`；在引入第一个模块依赖之前，这是一条人工评审规则——引入时正好补上校验。
+CI 已自动核对：CI 的 Test job 遍历 `go list -m` 的每个非主模块，只要有一个在 §4 里找不到就失败。
 
 ## 6. 决策记录
 

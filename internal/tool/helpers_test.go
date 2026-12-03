@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 )
 
@@ -15,7 +16,7 @@ type fakeTool struct {
 
 func (f *fakeTool) Definition() tool.ToolDefinition { return f.def }
 
-func (f *fakeTool) Execute(ctx context.Context, input json.RawMessage) (tool.ToolResult, error) {
+func (f *fakeTool) Execute(ctx context.Context, _ run.Call, input json.RawMessage) (tool.ToolResult, error) {
 	if f.exec != nil {
 		return f.exec(ctx, input)
 	}

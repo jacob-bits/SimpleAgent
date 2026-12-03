@@ -4,7 +4,7 @@
 
 - 文档版本：v0.5（新增 LLM Adapter 与 DeepSeek 兼容设计）
 - 设计目标：简单、可读、可测试、可扩展
-- 实现语言：Go 1.22+
+- 实现语言：Go 1.26+（下限以 `go.mod` 为准）
 - 依赖策略：标准库优先，外部依赖须先登记清单并获确认，见 [docs/dependency_policy.md](docs/dependency_policy.md)；LLM 通过 OpenAI 兼容的 Chat Completions 接口接入
 
 ---

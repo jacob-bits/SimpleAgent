@@ -4,7 +4,6 @@ package readfile_test
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -25,7 +24,7 @@ func TestExecuteFIFODoesNotBlock(t *testing.T) {
 	var result tool.ToolResult
 	var execErr error
 	go func() {
-		result, execErr = tr.Execute(context.Background(), json.RawMessage(bodyForPath("pipe")))
+		result, execErr = tr.execute(context.Background(), bodyForPath("pipe"))
 		close(done)
 	}()
 
