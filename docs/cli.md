@@ -187,9 +187,9 @@ Usage: agent [flags] [question]
 
 Run one ReAct question through the configured LLM and tools.
 
-If no question argument is provided and stdin is not a terminal, the entire
-stdin is read as the question (maximum 64 KiB). Positional arguments take
-precedence over stdin.
+If no question argument is provided and stdin is not a terminal, stdin is read
+as the question (maximum 64 KiB after trimming whitespace). Positional
+arguments take precedence over stdin.
 
 Flags:
   -allowed-root string
@@ -365,17 +365,19 @@ case err != nil:
 
 问题来源按固定优先级：
 
-1. 位置参数存在：用单个空格拼接、`strings.TrimSpace`；结果非空则使用。
+1. 位置参数存在：用单个空格拼接、`strings.TrimSpace`；结果非空且不超过上限则使用，超限返回 usage 错误。
 2. 位置参数存在但拼接后为空：usage 错误，不读取 stdin。
 3. 没有位置参数：
    - `stdin` 为 nil，或者 `*os.File` 的 `ModeCharDevice` 表明是终端：usage 错误，不阻塞等待。
-   - 否则读取 stdin，最多 `64 KiB`；读取错误、超限或 trim 后为空都返回 usage 错误。
+   - 否则读取 stdin，读取上界为 `2 × DefaultMaxInputBytes`（仅作内存护栏）；trim 后为空或超过上限都返回 usage 错误。
 4. 位置参数和 stdin 同时存在：位置参数优先，stdin 忽略。
+
+上限统一为 **`strings.TrimSpace` 之后的 UTF-8 字节数 ≤ `config.DefaultMaxInputBytes`（64 KiB）**，与 HTTP 服务端共用同一常量；位置参数路径同样受限。
 
 终端检测只在 stdin 是 `*os.File` 时进行；测试传入 `strings.Reader` 时视为管道。
 
 ~~~go
-const maxQuestionBytes = 64 << 10
+const maxQuestionReadBytes = 2 * config.DefaultMaxInputBytes
 
 func resolveQuestion(stdin io.Reader, positional []string) (string, error) {
     if len(positional) > 0 {
@@ -383,23 +385,37 @@ func resolveQuestion(stdin io.Reader, positional []string) (string, error) {
         if question == "" {
             return "", errQuestionRequired
         }
+        if err := checkQuestionSize(question); err != nil {
+            return "", err
+        }
         return question, nil
     }
     if stdin == nil || isTerminal(stdin) {
         return "", errQuestionRequired
     }
-    data, err := io.ReadAll(io.LimitReader(stdin, maxQuestionBytes+1))
+    data, err := io.ReadAll(io.LimitReader(stdin, maxQuestionReadBytes+1))
     if err != nil {
         return "", fmt.Errorf("read question from stdin: %w", err)
     }
-    if len(data) > maxQuestionBytes {
-        return "", fmt.Errorf("question from stdin exceeds %d bytes", maxQuestionBytes)
+    if len(data) > maxQuestionReadBytes {
+        return "", fmt.Errorf("question from stdin exceeds %d bytes", maxQuestionReadBytes)
     }
     question := strings.TrimSpace(string(data))
     if question == "" {
         return "", errQuestionRequired
     }
+    if err := checkQuestionSize(question); err != nil {
+        return "", err
+    }
     return question, nil
+}
+
+// checkQuestionSize enforces the shared limit on the trimmed question.
+func checkQuestionSize(question string) error {
+    if len(question) > config.DefaultMaxInputBytes {
+        return fmt.Errorf("question exceeds %d bytes after trimming whitespace", config.DefaultMaxInputBytes)
+    }
+    return nil
 }
 ~~~
 
@@ -701,7 +717,7 @@ README 至少包含：
 9. 成功答案写 stdout，trace/warning/错误写 stderr。
 10. trace 使用现有 `Event`，不做二次展开。
 11. 测试使用 `httptest` + `t.TempDir()`，不依赖外网。
-12. 问题来源优先级：位置参数 > 非终端 stdin > usage 错误；stdin 上限 64 KiB；终端 stdin 不阻塞。
+12. 问题来源优先级：位置参数 > 非终端 stdin > usage 错误；两者都按 trim 后 64 KiB 限制；终端 stdin 不阻塞。
 13. 不提供 shell completion、man page 或交互式 REPL。
 
 ### 14.2 评审结果

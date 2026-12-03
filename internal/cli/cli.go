@@ -22,8 +22,10 @@ const (
 	exitUse  = 2
 	flagDone = -1
 
-	maxQuestionBytes = 64 << 10
-	maxErrorRunes    = 1024
+	// maxQuestionReadBytes is only a memory guard for stdin; the business
+	// limit is config.DefaultMaxInputBytes, applied after trimming whitespace.
+	maxQuestionReadBytes = 2 * config.DefaultMaxInputBytes
+	maxErrorRunes        = 1024
 )
 
 var errQuestionRequired = errors.New("question is required (provide an argument or pipe it via stdin)")
@@ -235,24 +237,38 @@ func resolveQuestion(stdin io.Reader, positional []string) (string, error) {
 		if question == "" {
 			return "", errQuestionRequired
 		}
+		if err := checkQuestionSize(question); err != nil {
+			return "", err
+		}
 		return question, nil
 	}
 	if stdin == nil || isTerminal(stdin) {
 		return "", errQuestionRequired
 	}
 
-	data, err := io.ReadAll(io.LimitReader(stdin, maxQuestionBytes+1))
+	data, err := io.ReadAll(io.LimitReader(stdin, maxQuestionReadBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read question from stdin: %w", err)
 	}
-	if len(data) > maxQuestionBytes {
-		return "", fmt.Errorf("question from stdin exceeds %d bytes", maxQuestionBytes)
+	if len(data) > maxQuestionReadBytes {
+		return "", fmt.Errorf("question from stdin exceeds %d bytes", maxQuestionReadBytes)
 	}
 	question := strings.TrimSpace(string(data))
 	if question == "" {
 		return "", errQuestionRequired
 	}
+	if err := checkQuestionSize(question); err != nil {
+		return "", err
+	}
 	return question, nil
+}
+
+// checkQuestionSize enforces the shared limit on the trimmed question.
+func checkQuestionSize(question string) error {
+	if len(question) > config.DefaultMaxInputBytes {
+		return fmt.Errorf("question exceeds %d bytes after trimming whitespace", config.DefaultMaxInputBytes)
+	}
+	return nil
 }
 
 func isTerminal(r io.Reader) bool {
@@ -269,7 +285,7 @@ func printUsage(w io.Writer, fs *flag.FlagSet) {
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "Run one ReAct question through the configured LLM and tools.")
 	_, _ = fmt.Fprintln(w)
-	_, _ = fmt.Fprintf(w, "If no question argument is provided and stdin is not a terminal, stdin is read as the question (maximum %d bytes).\n", maxQuestionBytes)
+	_, _ = fmt.Fprintf(w, "If no question argument is provided and stdin is not a terminal, stdin is read as the question (maximum %d bytes after trimming whitespace).\n", config.DefaultMaxInputBytes)
 	_, _ = fmt.Fprintln(w, "Positional arguments take precedence over stdin.")
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "Flags:")

@@ -74,8 +74,8 @@ agent [flags] [question]
 
 问题来源：
 
-1. 位置参数优先。
-2. 没有位置参数且 stdin 不是终端时，读取 stdin，最多 64 KiB。
+1. 位置参数优先；拼接后超过 64 KiB 报 usage 错误。
+2. 没有位置参数且 stdin 不是终端时，读取 stdin，trim 后最多 64 KiB。
 3. 两者都没有时输出 usage 错误，退出 2。
 
 完整 flag、退出码和 trace 格式见 [docs/cli.md](docs/cli.md)。
