@@ -1,0 +1,31 @@
+# SimpleAgent 配置示例。所有键都等于内置默认值，按需覆盖。
+# 优先级：内置默认值 < 本文件 < 显式 flag；密钥只通过 *_env 指向环境变量。
+llm:
+  base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY
+  model: gpt-4o-mini
+  temperature: 0
+  max_tokens: 1024
+  timeout_seconds: 60
+
+agent:
+  min_steps: 1
+  max_steps: 8
+  max_repeated_actions: 2
+  no_progress_threshold: 0.95
+  no_progress_min_chars: 80
+  max_history_chars: 200000
+  timeout_seconds: 120
+  verbose: false
+
+tools:
+  allowed_root: .
+  max_file_bytes: 65536
+
+server:
+  addr: 127.0.0.1:8080
+  max_concurrent_runs: 4
+  queue_size: 32
+  run_timeout_seconds: 120
+  shutdown_seconds: 15
+  api_keys_env: SIMPLEAGENT_API_KEYS

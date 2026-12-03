@@ -19,7 +19,7 @@
 
 ~~~bash
 go run ./cmd/agent \
-  -config config.example.json \
+  -config config.example.yaml \
   -verbose \
   "根据 examples/notes.txt，项目代号是什么？主要风险是什么？"
 ~~~
@@ -48,7 +48,7 @@ CLI 是唯一接触 `os.Args`、`os.Stdout`、`os.Stderr`、配置文件路径�
 | 问题 | 归属 | 说明 |
 |---|---|---|
 | flag 解析与 help | CLI | 不含业务逻辑 |
-| 配置默认值/JSON 校验 | config | CLI 只负责显式 flag 覆盖 |
+| 配置默认值/YAML 校验 | config | CLI 只负责显式 flag 覆盖 |
 | 显式 flag 优先级 | CLI | 只覆盖实际出现的 flag |
 | API Key 读取 | llm/config | CLI 不打印、不落盘 |
 | Prompt 构造 | Agent | CLI 只传入 Registry |
@@ -63,7 +63,7 @@ CLI 是唯一接触 `os.Args`、`os.Stdout`、`os.Stderr`、配置文件路径�
 ### 2.1 目标
 
 1. 提供与 [DESIGN.md](../DESIGN.md) §13 一致的命令形态。
-2. 只对显式出现的 flag 做配置覆盖，避免零值误覆盖 JSON。
+2. 只对显式出现的 flag 做配置覆盖，避免零值误覆盖配置文件。
 3. 启动期错误与运行期错误使用不同退出码。
 4. Ctrl-C/SIGTERM 取消 Agent，不产生部分答案到 stdout。
 5. 最终答案只写 stdout；trace 和错误只写 stderr。
@@ -78,7 +78,7 @@ CLI 是唯一接触 `os.Args`、`os.Stdout`、`os.Stderr`、配置文件路径�
 - 不实现写文件、Shell、浏览器等新工具。
 - 不实现配置编辑、交互式 API Key 输入或密钥管理。
 - 不实现多租户、鉴权、Web UI。
-- 不把 LLM 的 temperature、max_tokens、LLM timeout 等全部配置暴露为 flag；这些继续通过 JSON 配置。
+- 不把 LLM 的 temperature、max_tokens、LLM timeout 等全部配置暴露为 flag；这些继续通过配置文件。
 - 不改变 Agent Loop 的终止语义；CLI 只做映射。
 
 ## 3. 目录与包结构
@@ -197,7 +197,7 @@ Flags:
   -base-url string
         OpenAI-compatible API base URL (overrides llm.base_url)
   -config string
-        JSON configuration file; empty uses built-in defaults
+        YAML configuration file (JSON also accepted); empty uses built-in defaults
   -llm-timeout int
         single LLM request timeout in seconds (overrides llm.timeout_seconds)
   -max-file-bytes int
@@ -228,9 +228,9 @@ Flags:
         write structured trace to stderr (overrides agent.verbose)
 
 Examples:
-  agent -config config.example.json "根据 examples/notes.txt，项目代号是什么？"
-  agent -config config.example.json -verbose "主要风险是什么？"
-  cat question.txt | agent -config config.example.json
+  agent -config config.example.yaml "根据 examples/notes.txt，项目代号是什么？"
+  agent -config config.example.yaml -verbose "主要风险是什么？"
+  cat question.txt | agent -config config.example.yaml
   agent -- "-question text"
 ~~~
 
@@ -300,18 +300,18 @@ if visited["verbose"] {
 ### 5.4 配置优先级
 
 ~~~text
-内置默认值 < JSON 配置文件 < 显式命令行 flag
+内置默认值 < 配置文件（YAML；JSON 兼容）< 显式命令行 flag
 API Key: llm.api_key 优先，否则 llm.api_key_env 指向的环境变量
 ~~~
 
 顺序：
 
-1. `config.Load(path)`：默认值 + JSON，并执行完整 `Validate`。
+1. `config.Load(path)`：默认值 + YAML（JSON 兼容），并执行完整 `Validate`。
 2. 应用 `Visit` 检测到的 flag。
 3. 再次 `cfg.Validate()`。
 4. 用最终配置构造工具、LLM 和 Agent。
 
-注意：`config.Load` 会先校验 JSON 文件本身；如果文件包含非法值，CLI 不会因为后续 flag 可能修复它而继续。配置文件和 flag 都必须让最终配置合法。
+注意：`config.Load` 会先校验配置文件本身；如果文件包含非法值，CLI 不会因为后续 flag 可能修复它而继续。配置文件和 flag 都必须让最终配置合法。
 
 ### 5.5 API Key
 
@@ -423,9 +423,9 @@ func checkQuestionSize(question string) error {
 用法：
 
 ~~~bash
-agent -config config.example.json "问题"
-cat question.txt | agent -config config.example.json
-printf '问题' | agent -config config.example.json
+agent -config config.example.yaml "问题"
+cat question.txt | agent -config config.example.yaml
+printf '问题' | agent -config config.example.yaml
 ~~~
 
 不提供交互式 prompt；没有参数且 stdin 是终端时直接报用法错误，避免程序看起来“卡住”。
@@ -466,7 +466,7 @@ func isTerminal(r io.Reader) bool {
 |---|---|---:|
 | flag 解析 | 未知 flag、非法 int | 2 |
 | help | `-h` | 0 |
-| config.Load | 文件不存在、非法 JSON、未知字段 | 2 |
+| config.Load | 文件不存在、解析失败、未知字段 | 2 |
 | 覆盖后 Validate | min_steps > max_steps | 2 |
 | question | 空问题、stdin 为空/超限/读失败、stdin 是终端且无参数 | 2 |
 | readfile.New | 根目录不存在/不是目录 | 2 |
@@ -587,7 +587,7 @@ CLI 测试使用：
 - `t.TempDir()` 作为 `allowed_root`，写 `notes.txt`。
 - `bytes.Buffer` 捕获 stdout/stderr。
 - `strings.Reader` 或临时文件提供 stdin 问题。
-- `config.AgentConfig` 默认值 + 临时 JSON 配置。
+- `config.AgentConfig` 默认值 + 临时 YAML 配置。
 - 不启动子进程，不访问真实 LLM/外网。
 
 ### 10.2 测试矩阵
@@ -596,7 +596,7 @@ CLI 测试使用：
 |---|---|
 | Help/usage | `-h` 输出 usage 到 stdout，退出 0；未知 flag 到 stderr，退出 2 |
 | 空问题 | 无参数且 stdin 为空/终端、全空白、多个空参数 → 2，不调用 LLM |
-| 配置文件 | 文件不存在、非法 JSON、未知字段 → 2 |
+| 配置文件 | 文件不存在、解析失败、未知字段 → 2 |
 | Flag 覆盖 | 只覆盖显式 flag；`-verbose=false` 覆盖 true；扩展 flag 覆盖对应字段；零值不被当作未设置 |
 | 启动错误 | 非法 min/max、非法 root、非法 base URL、构造失败 → 2 |
 | 成功链路 | mock LLM 返回 read_file → final；stdout 答案；退出 0 |

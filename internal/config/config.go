@@ -11,16 +11,18 @@ package config
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/go-viper/mapstructure/v2"
+	"github.com/spf13/viper"
 )
 
 // ErrInvalidConfig marks every configuration failure (unreadable file,
@@ -30,40 +32,40 @@ var ErrInvalidConfig = errors.New("invalid configuration")
 
 // Config is the root configuration object loaded from JSON.
 type Config struct {
-	LLM    LLMConfig    `json:"llm"`
-	Agent  AgentConfig  `json:"agent"`
-	Tools  ToolsConfig  `json:"tools"`
-	Server ServerConfig `json:"server"`
+	LLM    LLMConfig    `json:"llm" mapstructure:"llm"`
+	Agent  AgentConfig  `json:"agent" mapstructure:"agent"`
+	Tools  ToolsConfig  `json:"tools" mapstructure:"tools"`
+	Server ServerConfig `json:"server" mapstructure:"server"`
 }
 
 // LLMConfig configures the OpenAI-compatible Chat Completions adapter.
 type LLMConfig struct {
-	BaseURL         string  `json:"base_url"`
-	APIKey          string  `json:"api_key"`
-	APIKeyEnv       string  `json:"api_key_env"`
-	Model           string  `json:"model"`
-	Temperature     float64 `json:"temperature"`
-	MaxTokens       int     `json:"max_tokens"`
-	TimeoutSeconds  int     `json:"timeout_seconds"`
-	ReasoningEffort string  `json:"reasoning_effort"`
+	BaseURL         string  `json:"base_url" mapstructure:"base_url"`
+	APIKey          string  `json:"api_key" mapstructure:"api_key"`
+	APIKeyEnv       string  `json:"api_key_env" mapstructure:"api_key_env"`
+	Model           string  `json:"model" mapstructure:"model"`
+	Temperature     float64 `json:"temperature" mapstructure:"temperature"`
+	MaxTokens       int     `json:"max_tokens" mapstructure:"max_tokens"`
+	TimeoutSeconds  int     `json:"timeout_seconds" mapstructure:"timeout_seconds"`
+	ReasoningEffort string  `json:"reasoning_effort" mapstructure:"reasoning_effort"`
 }
 
 // AgentConfig configures the ReAct loop and its termination guards.
 type AgentConfig struct {
-	MinSteps            int     `json:"min_steps"`
-	MaxSteps            int     `json:"max_steps"`
-	MaxRepeatedActions  int     `json:"max_repeated_actions"`
-	NoProgressThreshold float64 `json:"no_progress_threshold"`
-	NoProgressMinChars  int     `json:"no_progress_min_chars"`
-	MaxHistoryChars     int     `json:"max_history_chars"` // UTF-8 bytes; name kept for compatibility.
-	TimeoutSeconds      int     `json:"timeout_seconds"`
-	Verbose             bool    `json:"verbose"`
+	MinSteps            int     `json:"min_steps" mapstructure:"min_steps"`
+	MaxSteps            int     `json:"max_steps" mapstructure:"max_steps"`
+	MaxRepeatedActions  int     `json:"max_repeated_actions" mapstructure:"max_repeated_actions"`
+	NoProgressThreshold float64 `json:"no_progress_threshold" mapstructure:"no_progress_threshold"`
+	NoProgressMinChars  int     `json:"no_progress_min_chars" mapstructure:"no_progress_min_chars"`
+	MaxHistoryChars     int     `json:"max_history_chars" mapstructure:"max_history_chars"` // UTF-8 bytes; name kept for compatibility.
+	TimeoutSeconds      int     `json:"timeout_seconds" mapstructure:"timeout_seconds"`
+	Verbose             bool    `json:"verbose" mapstructure:"verbose"`
 }
 
 // ToolsConfig configures the read-only file tools.
 type ToolsConfig struct {
-	AllowedRoot  string `json:"allowed_root"`
-	MaxFileBytes int64  `json:"max_file_bytes"`
+	AllowedRoot  string `json:"allowed_root" mapstructure:"allowed_root"`
+	MaxFileBytes int64  `json:"max_file_bytes" mapstructure:"max_file_bytes"`
 }
 
 // DefaultMaxInputBytes is the shared limit for one question, measured in
@@ -73,18 +75,18 @@ const DefaultMaxInputBytes = 64 << 10
 
 // ServerConfig configures the HTTP server (Phase 1).
 type ServerConfig struct {
-	Addr              string                  `json:"addr"`
-	MaxConcurrentRuns int                     `json:"max_concurrent_runs"`
-	QueueSize         int                     `json:"queue_size"`
-	RunTimeoutSeconds int                     `json:"run_timeout_seconds"`
-	ShutdownSeconds   int                     `json:"shutdown_seconds"`
-	APIKeysEnv        string                  `json:"api_keys_env"`
-	Tenants           map[string]TenantConfig `json:"tenants"`
+	Addr              string                  `json:"addr" mapstructure:"addr"`
+	MaxConcurrentRuns int                     `json:"max_concurrent_runs" mapstructure:"max_concurrent_runs"`
+	QueueSize         int                     `json:"queue_size" mapstructure:"queue_size"`
+	RunTimeoutSeconds int                     `json:"run_timeout_seconds" mapstructure:"run_timeout_seconds"`
+	ShutdownSeconds   int                     `json:"shutdown_seconds" mapstructure:"shutdown_seconds"`
+	APIKeysEnv        string                  `json:"api_keys_env" mapstructure:"api_keys_env"`
+	Tenants           map[string]TenantConfig `json:"tenants" mapstructure:"tenants"`
 }
 
 // TenantConfig maps one tenant to the filesystem roots its runs may read.
 type TenantConfig struct {
-	AllowedRoots []string `json:"allowed_roots"`
+	AllowedRoots []string `json:"allowed_roots" mapstructure:"allowed_roots"`
 }
 
 // reservedLocalTenant is the deployment-mode identifier used by dev-local
@@ -142,11 +144,7 @@ func Load(path string) (*Config, error) {
 	cfg := Default()
 
 	if path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("%w: read %s: %w", ErrInvalidConfig, path, err)
-		}
-		if err := decode(data, cfg); err != nil {
+		if err := decodeFile(path, cfg); err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrInvalidConfig, path, err)
 		}
 	}
@@ -160,31 +158,51 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// decode overlays one JSON object onto cfg. It rejects anything that is not a
-// single top-level object so that a typo cannot silently degrade to defaults.
-func decode(data []byte, cfg *Config) error {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
+// decodeFile overlays one YAML document onto cfg. JSON is still accepted by
+// extension so existing config files keep working.
+//
+// Decoding is strict: unknown keys, values of the wrong type, and a document
+// that is not a mapping are rejected rather than silently ignored. Fields
+// omitted from the file keep their default value.
+func decodeFile(path string, cfg *Config) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read file: %w", err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("file is empty")
 	}
-	if trimmed[0] != '{' {
-		return errors.New("top-level value must be a JSON object")
-	}
 
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
-		return fmt.Errorf("decode JSON: %w", err)
+	v := viper.New()
+	v.SetConfigType(configType(path))
+	if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
+		return fmt.Errorf("parse config: %w", err)
 	}
-
-	var trailing json.RawMessage
-	switch err := dec.Decode(&trailing); {
-	case err == nil:
-		return errors.New("unexpected data after top-level JSON object")
-	case !errors.Is(err, io.EOF):
-		return fmt.Errorf("unexpected trailing data: %w", err)
+	if len(v.AllSettings()) == 0 {
+		return errors.New("file is empty")
+	}
+	// Weak typing is off: "4" must not silently become 4, and 4 must not
+	// become true. A type mismatch is a configuration error.
+	if err := v.UnmarshalExact(cfg, func(dc *mapstructure.DecoderConfig) {
+		dc.WeaklyTypedInput = false
+	}); err != nil {
+		// mapstructure reports stray keys as "has invalid keys"; name the
+		// problem the way the user sees it.
+		if strings.Contains(err.Error(), "invalid keys") {
+			return fmt.Errorf("unknown field: %w", err)
+		}
+		return fmt.Errorf("decode config: %w", err)
 	}
 	return nil
+}
+
+// configType picks the parser by extension. YAML is the documented format;
+// JSON stays readable so old config files do not break on upgrade.
+func configType(path string) string {
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		return "json"
+	}
+	return "yaml"
 }
 
 // Validate checks every documented constraint in DESIGN.md §7.2 and reports

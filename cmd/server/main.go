@@ -264,7 +264,7 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, int) {
 	fs.Usage = func() {}
 
 	var opts options
-	fs.StringVar(&opts.config, "config", "", "JSON configuration file; empty uses built-in defaults")
+	fs.StringVar(&opts.config, "config", "", "YAML configuration file (JSON also accepted); empty uses built-in defaults")
 	fs.StringVar(&opts.addr, "addr", "", "listen address; overrides server.addr")
 	fs.BoolVar(&opts.version, "version", false, "print build version and exit")
 
@@ -300,6 +300,6 @@ func printUsage(w io.Writer, fs *flag.FlagSet) {
 	fs.SetOutput(io.Discard)
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "Examples:")
-	_, _ = fmt.Fprintln(w, "  server -config config.example.json")
-	_, _ = fmt.Fprintln(w, "  SIMPLEAGENT_API_KEYS=acme:secret server -config config.example.json -addr 0.0.0.0:8080")
+	_, _ = fmt.Fprintln(w, "  server -config config.example.yaml")
+	_, _ = fmt.Fprintln(w, "  SIMPLEAGENT_API_KEYS=acme:secret server -config config.example.yaml -addr 0.0.0.0:8080")
 }

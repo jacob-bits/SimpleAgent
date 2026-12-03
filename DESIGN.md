@@ -15,7 +15,7 @@
 
 1. 使用 Go 实现一个单 Agent，不引入编排框架。
 2. 采用 ReAct 模式：模型显式输出“思考 + 行动”，工具返回“观察”，循环直至给出最终答案。
-3. 所有关键运行参数通过 JSON 配置文件和命令行参数覆盖，无需改代码。
+3. 所有关键运行参数通过 YAML 配置文件（JSON 兼容）和命令行参数覆盖，无需改代码。
 4. 每一轮都进行终止条件判断，避免无限循环、无进展循环、超时和上下文失控。
 5. 内置 `read_file` 工具，可读取文本文件，并让模型严格基于文件内容回答。
 6. 设计可测试：LLM、工具、循环和配置均可在不访问外网的情况下做单元测试。
@@ -66,7 +66,7 @@
 | 层 | 职责 | 不负责 |
 |---|---|---|
 | CLI | 参数解析、配置覆盖、信号处理、输出与退出码 | 业务循环 |
-| Config | 默认值、JSON 覆盖、环境变量解析、合法性校验 | 创建资源 |
+| Config | 默认值、YAML 覆盖、环境变量解析、合法性校验 | 创建资源 |
 | Agent | ReAct 循环、提示词、解析、终止判断、历史维护 | HTTP 细节、文件 IO |
 | LLM Adapter | 请求 OpenAI 兼容接口、超时、错误转换 | 工具选择 |
 | Tool | 工具协议、注册表、参数校验、实际执行 | 终止策略 |
@@ -110,7 +110,7 @@ SimpleAgent/
 │       │   ├── readfile.go        # read_file 实现
 │       │   └── readfile_test.go
 │       └── ...
-├── config.example.json
+├── config.example.yaml
 ├── examples/notes.txt             # 演示用文本
 ├── docs/
 │   ├── read_file.md               # read_file 详细设计
@@ -849,7 +849,7 @@ var (
 export OPENAI_API_KEY=...
 
 go run ./cmd/agent \
-  -config config.example.json \
+  -config config.example.yaml \
   -verbose \
   "根据 examples/notes.txt，项目代号是什么？主要风险是什么？"
 ~~~

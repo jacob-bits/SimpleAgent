@@ -14,7 +14,7 @@
 export OPENAI_API_KEY=...
 
 go run ./cmd/agent \
-  -config config.example.json \
+  -config config.example.yaml \
   -verbose \
   "根据 examples/notes.txt，项目代号是什么？主要风险是什么？"
 ~~~
@@ -28,10 +28,10 @@ go run ./cmd/agent \
 也可以从 stdin 提供问题：
 
 ~~~bash
-go run ./cmd/agent -config config.example.json < question.txt
+go run ./cmd/agent -config config.example.yaml < question.txt
 ~~~
 
-使用本地 OpenAI 兼容服务时，修改 `config.example.json` 中的 `llm.base_url`、`llm.model` 或通过 flag 覆盖：
+使用本地 OpenAI 兼容服务时，修改 `config.example.yaml` 中的 `llm.base_url`、`llm.model` 或通过 flag 覆盖：
 
 ~~~bash
 go run ./cmd/agent \
@@ -43,7 +43,7 @@ go run ./cmd/agent \
 
 ## 配置
 
-完整示例见 [config.example.json](config.example.json)。API Key 只从以下位置读取：
+配置文件是 YAML（`.json` 仍可读）；优先级：内置默认值 < 配置文件 < 显式 flag。完整示例见 [config.example.yaml](config.example.yaml)。API Key 只从以下位置读取：
 
 1. `llm.api_key`（不推荐写入文件）
 2. `llm.api_key_env` 指向的环境变量，默认 `OPENAI_API_KEY`
@@ -60,7 +60,7 @@ agent [flags] [question]
 
 | Flag | 说明 |
 |---|---|
-| `-config` | JSON 配置文件 |
+| `-config` | YAML 配置文件（JSON 兼容） |
 | `-base-url` / `-model` | LLM 地址与模型 |
 | `-temperature` / `-max-tokens` / `-llm-timeout` | LLM 参数 |
 | `-reasoning-effort` | 推理强度；DeepSeek 可用 `none` 关闭 thinking |
@@ -86,7 +86,7 @@ agent [flags] [question]
 同一个配置文件的 `server` 段同时驱动 `cmd/server`：
 
 ~~~bash
-go run ./cmd/server -config config.example.json
+go run ./cmd/server -config config.example.yaml
 ~~~
 
 默认监听 `127.0.0.1:8080`，可用 `-addr` 覆盖。没有配置 API Key 时，服务只监听回环地址，以 **dev-local** 模式运行：注入保留租户 `local`，只放行 `tools.allowed_root`，并在启动日志里打一条 warning。此时 `server.tenants` 会被忽略。
@@ -159,7 +159,7 @@ internal/agent/     ReAct Loop、Parser、Prompt、Observation、Trace
 internal/api/       HTTP 路由、中间件、DTO、错误映射、SSE
 internal/app/       CLI 与 server 共享的装配
 internal/cli/       flag、配置覆盖、stdin、退出码、trace 格式化
-internal/config/    配置默认值、JSON 加载与校验
+internal/config/    YAML 加载、默认值与校验
 internal/llm/       OpenAI 兼容客户端
 internal/obs/       slog JSON 日志与 request/run id
 internal/run/       run 标识、Principal、Spec、State
