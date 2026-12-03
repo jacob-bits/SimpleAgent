@@ -5,8 +5,8 @@
 
 ## 0. 结论
 
-- 已 `adopted` 的第三方运行时组件：**0 个**；[go.mod](../../go.mod#L3) 仍无 `require`。
-- 已决策采用、待登记/实施：**Postgres 单库**、**Prometheus SDK**、**OpenTelemetry**、**OIDC（Phase 2）**。
+- 已 `adopted` 的第三方运行时组件：**0 个**；[go.mod](../../go.mod#L3) 仍无 `require`（chi 已确认引入、待登记）。组件与版本的快照见 §10。
+- 已决策采用、待登记/实施：**chi 路由层**、**Postgres 单库**、**Prometheus SDK**、**OpenTelemetry**、**OIDC（Phase 2）**。
 - 当前不做/不引：**Redis**、**多副本**；缓存推迟到 P2，当前无候选。
 - 已落地：标准库 HTTP/日志、进程内准入与限流、健康检查、优雅停机、内存态运行管理。
 
@@ -20,13 +20,14 @@
 | 4 | 单实例是当前全部 | 当前 | 已定（范围） | 不做多副本/共享配额；未来重开需重新选型 |
 | 5 | OIDC 在 Phase 2 实现 | Phase 2 | 已定待实施 | 静态 Key 保留到 Phase 2；OIDC 库待选 |
 | 6 | 缓存：P2，无候选 | P2 | 未定（P2 再评估） | 当前不选 Redis/本地缓存 |
+| 7 | 引入 chi 作为路由层 | Phase 2 前 | 已确认待实施 | 版本 `v5.5.0`（§10）；取代 §2 原先的「不引 Web 框架」：路由分组与中间件栈手写约 200 行且要覆盖同样多的边界 |
 
 ## 2. 高性能
 
 | 项 | 状态 | 选型 / 说明 |
 |---|---|---|
-| 运行时 | 已落地 | Go 1.25（可构建下限，见 [ADR-0006](../adr/0006-go-version-policy.md)）、单二进制、零外部模块；[go.mod](../../go.mod#L3) 无 `require` |
-| HTTP 路由 | 已落地 | `net/http` + Go 1.22 `ServeMux`；不引 chi/Web 框架；chi 仍只在 Phase 2 评估（[phase1.md](phase1.md#L11)） |
+| 运行时 | 已落地 | Go 1.26（可构建下限，见 [ADR-0006](../adr/0006-go-version-policy.md)）、单二进制、零外部模块；[go.mod](../../go.mod#L3) 无 `require`；版本快照见 §10 |
+| HTTP 路由 | 已落地（待替换） | 当前 `net/http` ServeMux；已确认引入 chi `v5.5.0` 替换路由层（决策 7、§10），Phase 1 的实现保留到替换 PR |
 | 并发与背压 | 已落地 | 默认 4 worker、32 排队；满则 429，不无限堆积（[config.go](../../internal/config/config.go#L125)、[runmgr.go](../../internal/runmgr/runmgr.go#L141)） |
 | 流式输出 | 已落地 | step 级 SSE；每 run 环形 256、订阅者 64；慢订阅断开，`Last-Event-ID` 重放（[phase1.md](phase1.md#L382)） |
 | 工具限流/预算 | 已落地 | 按工具名 60 秒窗口；预算只预扣、不结算（[invoker.go](../../internal/tool/invoker.go#L80)） |
@@ -81,7 +82,7 @@
 
 ## 6. 依赖登记状态
 
-本文件记录的是**决策**，不是依赖引入。[go.mod](../../go.mod#L3) 仍无 `require`；按 [dependency_policy.md](../dependency_policy.md#L42) 的流程，先登记 `proposed`，维护者确认后才写 `go.mod`。具体模块、版本、许可、依赖树、构建影响在提案时补齐。
+本文件记录的是**决策**，不是依赖引入。[go.mod](../../go.mod#L3) 仍无 `require`；按 [dependency_policy.md](../dependency_policy.md#L42) 的流程，先登记 `proposed`，维护者确认后才写 `go.mod`。具体模块、许可、依赖树、构建影响在提案时补齐；已采纳组件的版本快照见 §10。
 
 | 方向 | 决策 | 登记状态 | 提案待补 |
 |---|---|---|---|
@@ -91,6 +92,7 @@
 | 认证 | OIDC（Phase 2） | 未登记 | OIDC 库、claims/scope 映射 |
 | 缓存 | P2 无候选 | — | 候选与场景 |
 | Redis | 当前不引 | — | 若未来需要共享限流/缓存再评估 |
+| HTTP 路由 | chi `v5.5.0`（决策 7） | 已确认，待登记 | 依赖树（零传递依赖）、MIT 许可、路由与中间件替换范围 |
 
 ## 7. 与现有文档的关系
 
@@ -98,7 +100,7 @@
 - [overview.md](overview.md#L377) §8 的存储/依赖决策已标记为“已定”，细节指向本文件。
 - [dependency_policy.md](../dependency_policy.md#L76) §4.3 只记录“已决策采用、提案待登记”；实际版本与许可以该文件 §4.1 为准。
 - [readiness.md](readiness.md#L137) §3 的“当前不建议补”是 2026-12-03 的阶段性建议，不构成对 P1 的否决；本次不改该文。
-- 本文件不写具体版本；版本变化只改 `dependency_policy`，避免两处漂移。
+- 组件版本只记在本文件 §10；`dependency_policy` 负责登记状态与理由，不再重复版本，避免两处漂移。
 
 ## 8. 验证
 
@@ -113,5 +115,21 @@ go list -m all                       # 期望只输出 simpleagent
 ## 9. 维护
 
 - 决策变化：先改 §1，再同步 §2–§5 与相关文档指针；不把新决策只写进聊天或 PR 描述。
-- 组件真正引入：在 `dependency_policy` 把状态改为 `adopted`，并更新本文件 §6。
-- 不把版本号、许可证复制到本文件。
+- 组件真正引入：在 `dependency_policy` 把状态改为 `adopted`，并更新本文件 §6 与 §10。
+- 版本只写在 §10，别处不复述；许可证、依赖树与构建影响仍记在 `dependency_policy` 的提案里。
+
+## 10. 第三方组件与版本
+
+已采纳组件的版本快照。`go.mod`、CI workflow 与文档里的版本以这里为准；新增或升级先按 [dependency_policy.md](../dependency_policy.md) §3 登记，落地时同一 PR 改本表。
+
+| 组件 | 版本 | 类别 | 用途 | 状态 |
+|---|---|---|---|---|
+| Go 工具链 | `1.26` | 语言 | `go.mod` 下限；策略见 [ADR-0006](../adr/0006-go-version-policy.md) | 已生效 |
+| `github.com/go-chi/chi/v5` | `v5.5.0` | 模块 | HTTP 路由与中间件（决策 7） | 已确认，待引入 |
+| `golang.org/x/vuln/cmd/govulncheck` | `v1.10.0` | CI 工具 | 依赖与标准库漏洞扫描 | 已生效 |
+| `golangci-lint` | `v2.15.0` | 开发/CI 工具 | 静态检查 | 已生效 |
+| `actions/checkout` | `v7` | CI Action | 检出代码 | 已生效 |
+| `actions/setup-go` | `v7` | CI Action | 安装 Go（版本读 `go.mod`） | 已生效 |
+| `golangci/golangci-lint-action` | `v9` | CI Action | 运行 golangci-lint | 已生效 |
+
+当前 `go.mod` 还没有 `require`：chi 是第一个将要引入的第三方模块。

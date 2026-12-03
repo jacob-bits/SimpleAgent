@@ -35,7 +35,7 @@
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
-| B1 | go.mod 版本声明 | ✅ | `go 1.25.0`，与 README 的 "Go 1.25+" 一致；下限公式见 [ADR-0006](../adr/0006-go-version-policy.md) |
+| B1 | go.mod 版本声明 | ✅ | `go 1.26.0`，与 README 的 "Go 1.26+" 一致；下限公式见 [ADR-0006](../adr/0006-go-version-policy.md) |
 | B2 | 本地与 CI 工具链一致 | ✅ | 下限由 `go.mod` 决定，CI 的 `Test` job 按它安装；本地任意 ≥ 下限的 Go 都可，CI 两端都有覆盖 |
 | B3 | 新版本兼容性验证 | ✅ | CI 双档：`Test` 跑下限，`Test (stable)` 跑最新稳定版 |
 
@@ -93,7 +93,7 @@
 | F1 | 零外部依赖 | ✅ | 无 `require`、无 go.sum |
 | F2 | 依赖政策与清单 | ✅ | [dependency_policy.md](../dependency_policy.md) + ADR-0005，先登记后引入 |
 | F3 | 清单门禁自动化 | ❌ | 文档明说当前是人工评审规则 |
-| F4 | govulncheck | ✅ | v1.10.0 进 CI，跑在最新稳定 Go 上；本地 Go 1.27 实测 `No vulnerabilities found` |
+| F4 | govulncheck | ✅ | v1.10.0 进 CI，跑在最新稳定 Go 上；抬到 1.26 的触发点就是它在 1.25 上报的可达漏洞 |
 | F5 | 密钥扫描 | ✅ | GitHub 侧 secret scanning + push protection 均 enabled |
 | F6 | Dependabot 安全更新 | ✅ | `automated-security-fixes` 已开启，配合 `.github/dependabot.yml` |
 

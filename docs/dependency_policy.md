@@ -43,7 +43,7 @@
 
 1. **提案**：在 §4 清单加一行，状态 `proposed`。必须写清：替我们造哪个轮子、为什么标准库和自研不够、依赖树与许可、构建影响、否决的替代方案。
 2. **报告并等待确认**：清单本身就是给维护者的报告。**维护者确认前，不写 `go.mod`、不进代码。** 只提交清单行的 PR 是合法的提案形态。
-3. **落地**：状态改 `adopted`，同一 PR 更新 `go.mod` / `go.sum` 与本清单；提交信息写动机，不复述 diff。
+3. **落地**：状态改 `adopted`，同一 PR 更新 `go.mod` / `go.sum`、本清单的状态列与 [backend/stack.md](backend/stack.md) §10 的版本快照；提交信息写动机，不复述 diff。
 4. **移除**：状态改 `removed`，保留整行和理由，不删历史——后来的人需要知道为什么拿掉。
 5. **升级**：改清单里的版本列；跨主版本或改变依赖树时按新提案处理。
 6. **门禁**：`go.mod` 的每个 `require` 都必须能在清单里找到 `adopted` 行；未登记的依赖不允许合并。
@@ -52,27 +52,29 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 没有 `require`，无外部模块依赖。
+当前 `go.mod` 没有 `require`，无外部模块依赖；chi 是第一个已确认、待进入 `go.mod` 的模块。
 
-| 模块 | 版本 | 状态 | 替我们造的轮子 | 否决的替代方案 |
-| --- | --- | --- | --- | --- |
-| — | — | — | 当前无 | — |
+| 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
+| --- | --- | --- | --- |
+| `github.com/go-chi/chi/v5` | `proposed`（维护者已确认，待进入 `go.mod`） | 路由分组、`Mount`、中间件栈、URL 参数；手写要覆盖同样多的边界 | `net/http` ServeMux（中间件逐路由包一层、分组靠前缀拼接）；gin/echo（依赖树与框架耦合更重） |
 
-状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。
+状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
 ### 4.2 工具与 CI 依赖
 
 工具和 CI Action 不经过 `go.mod`，但同属外部依赖：新增或换版本按 §3 登记。
 
-| 工具 | 版本 | 用途 | 状态 |
-| --- | --- | --- | --- |
-| `actions/checkout` | `v7` | CI 检出代码 | `adopted` |
-| `actions/setup-go` | `v7` | CI 安装 Go（版本读 `go.mod`） | `adopted` |
-| `golangci-lint` | `v2.15.0` | 本地与 CI 静态检查 | `adopted` |
-| `golangci/golangci-lint-action` | `v9` | CI 运行 golangci-lint | `adopted` |
-| `govulncheck` | `v1.10.0` | 依赖与标准库漏洞扫描（CI 的 Vulnerability job） | `adopted` |
+| 工具 | 用途 | 状态 |
+| --- | --- | --- |
+| `actions/checkout` | CI 检出代码 | `adopted` |
+| `actions/setup-go` | CI 安装 Go（版本读 `go.mod`） | `adopted` |
+| `golangci-lint` | 本地与 CI 静态检查 | `adopted` |
+| `golangci/golangci-lint-action` | CI 运行 golangci-lint | `adopted` |
+| `govulncheck` | 依赖与标准库漏洞扫描（CI 的 Vulnerability job） | `adopted` |
 
-`golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 由 CI 用 `go install golang.org/x/vuln/cmd/govulncheck@v1.10.0` 安装，不进 `go.mod`。扫描**跑在最新稳定 Go 上**，不跑在 `go.mod` 的下限上：下限只承诺可构建，不享有 Go 的安全修复（见 [ADR-0006](adr/0006-go-version-policy.md)），用下限扫会长期报已在新版本修好的标准库漏洞。版本升级按 §3.5 处理。依赖更新由 `.github/dependabot.yml` 跟踪：`gomod` 与 `github-actions` 每周检查，PR 目标分支是 `dev`。
+工具与 Action 的版本记在 [backend/stack.md](backend/stack.md) §10。
+
+`golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 由 CI 用 `go install golang.org/x/vuln/cmd/govulncheck@v1.10.0` 安装，不进 `go.mod`。扫描**跑在最新稳定 Go 上**，不跑在 `go.mod` 的下限上：扫的是最新标准库，下限一旦离开安全支持窗口（1.25 就是这么被抬掉的），用下限扫会长期报已修好的漏洞。窗口策略见 [ADR-0006](adr/0006-go-version-policy.md)。版本升级按 §3.5 处理。依赖更新由 `.github/dependabot.yml` 跟踪：`gomod` 与 `github-actions` 每周检查，PR 目标分支是 `dev`。
 
 ### 4.3 已决策方向（提案待登记）
 

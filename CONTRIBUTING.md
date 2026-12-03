@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Go 1.25 及以上（以 `go.mod` 为准）；下限怎么定、怎么抬见 [ADR-0006](docs/adr/0006-go-version-policy.md)
+- Go 1.26 及以上（以 `go.mod` 为准）；下限怎么定、怎么抬见 [ADR-0006](docs/adr/0006-go-version-policy.md)
 - `golangci-lint` v2.15.0（`make check` 会运行）：`go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`
 - 标准库优先；引入外部依赖须先在 [docs/dependency_policy.md](docs/dependency_policy.md) 登记清单并获确认
 - 可选：`gh` CLI（命令行创建和查看 PR）；修改 `.github/workflows/` 时需要 `workflow` scope
@@ -182,4 +182,3 @@ git config --local core.hooksPath .githooks
 1. `dev` → `main` 的发布 PR 合并后，在 `main` 上打 tag：`git tag v0.1.0 && git push origin v0.1.0`。
 2. tag 触发 [`release.yml`](.github/workflows/release.yml)：用最新稳定 Go 构建 6 个平台的 `agent` / `server` 归档，附 `checksums.txt`，并自动生成 release notes。
 3. 版本号来自 tag（本地 `go build` 打印 `dev`）；带 `-` 的 tag（如 `v0.2.0-rc1`）标为 prerelease。
-
