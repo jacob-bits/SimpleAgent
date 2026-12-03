@@ -133,6 +133,8 @@ examples/           演示文本
 ## 设计文档
 
 - [总体设计](DESIGN.md)
+- [后端化缺口分析](docs/backend/overview.md)
+- [后端化前置要求（基础建设检查）](docs/backend/readiness.md)
 - [Parser 详细设计](docs/parser.md)
 - [LLM Adapter 详细设计](docs/llm_adapter.md)
 - [工具定义设计](docs/tool_definition.md)
