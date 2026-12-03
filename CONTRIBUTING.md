@@ -7,6 +7,7 @@
 - Go 1.22 及以上（以 `go.mod` 为准）
 - 标准库优先；引入外部依赖须先在 [docs/dependency_policy.md](docs/dependency_policy.md) 登记清单并获确认
 - 可选：`gh` CLI（命令行创建和查看 PR）；修改 `.github/workflows/` 时需要 `workflow` scope
+- 质量门禁的覆盖范围与已知缺口见 [docs/backend/readiness.md](docs/backend/readiness.md)
 
 ## 工作流程
 

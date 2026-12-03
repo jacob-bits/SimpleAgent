@@ -1,0 +1,162 @@
+# 后端化前置要求：基础建设检查
+
+> 日期：2026-12-03 · 状态：只读检查，未改动代码与配置
+> 口径：`golang-how-to` 的 project-layout / lint / testing / continuous-integration 检查表，逐项对照实际文件与本机实测
+> 上游：[后端化缺口分析](overview.md)
+
+## 0. 结论
+
+对 CLI 阶段而言，骨架、本地门禁、文档与协作流程已经成型；不完善集中在三处：**lint 与安全扫描缺位、GitHub 侧没有强制力、发布与版本管理没有**。
+
+59 项检查：**31 项达标 / 7 项部分达标 / 21 项缺失**（其中约 8 项属于后端阶段才需要，不计入当前欠债）。
+
+## 1. 与后端化的关系
+
+- **P0 是 [overview.md](overview.md) Phase 0 的进入条件**。lint 缺位时，RunContext 这类跨包改型没有静态检查兜底；`main` 未受保护时，CI 结论不构成合并门槛。
+- **P1 与 Phase 1 并行**。覆盖率阈值、漏洞扫描、版本号在引入 HTTP 服务之前补齐，成本最低。
+- **P2 随 Phase 2/3 落地**。并发泄漏检测、基准、定时 fuzz、集成测试分层。
+
+## 2. 检查结果
+
+### 2.1 项目骨架（8 项：3 ✅ / 1 ⚠️ / 4 ❌）
+
+| # | 条目 | 结论 | 依据 / 差距 |
+|---|---|---|---|
+| A1 | `cmd/` + `internal/` 布局 | ✅ | [cmd/agent](../../cmd/agent/main.go) 只做组装；分包与 [DESIGN.md](../../DESIGN.md) §3 一致 |
+| A2 | 模块路径 | ⚠️ | [go.mod](../../go.mod) 是 `module simpleagent`，不是仓库 URL；`go install` 不可用 |
+| A3 | Makefile | ✅ | check / fmt / fix / vet / build / test / cross，与 CI 命令同源 |
+| A4 | .gitignore | ✅ | 覆盖 `*.out`、config.json、`.env`、`.agent/`、`.scratch/` |
+| A5 | .golangci.yml | ❌ | 根目录不存在（详见 2.3） |
+| A6 | .editorconfig | ❌ | 无；纯 Go 项目影响小 |
+| A7 | LICENSE | ❌ | 无文件；GitHub API 返回 `license: null`；[CONTRIBUTING](../../CONTRIBUTING.md) 自述"尚未声明" |
+| A8 | 版本号 / CHANGELOG | ❌ | 无 `-version` flag、无 ldflags、无 git tag、无 CHANGELOG |
+
+### 2.2 工具链（3 项：1 ✅ / 2 ⚠️）
+
+| # | 条目 | 结论 | 依据 / 差距 |
+|---|---|---|---|
+| B1 | go.mod 版本声明 | ✅ | `go 1.22`，与 README 的 "Go 1.22+" 一致 |
+| B2 | 本地与 CI 工具链一致 | ⚠️ | 本机 1.27.3，CI 按 go.mod 装 1.22.x；本地 vet 通过不等于 CI 通过 |
+| B3 | 新版本兼容性验证 | ⚠️ | 承诺 "1.22+"，但 CI 只测 1.22，没有版本矩阵 |
+
+### 2.3 代码质量门禁（4 项：2 ✅ / 2 ❌）
+
+| # | 条目 | 结论 | 依据 / 差距 |
+|---|---|---|---|
+| C1 | gofmt | ✅ | Makefile + CI；实测 `gofmt -l .` 为空 |
+| C2 | go vet | ✅ | Makefile + CI（含 mac/win）；实测通过 |
+| C3 | golangci-lint | ❌ | 无配置、无 `make lint`、无 CI job；默认 5 个 linter 从未运行过 |
+| C4 | 安全 / 额外静态分析 | ❌ | 无 gosec、CodeQL、独立 staticcheck 门禁 |
+
+### 2.4 测试（13 项：6 ✅ / 3 ⚠️ / 4 ❌）
+
+| # | 条目 | 结论 | 依据 / 差距 |
+|---|---|---|---|
+| D1 | 单元测试覆盖 | ✅ | 168 个 Test、20 个测试文件，语句覆盖 93.3% |
+| D2 | 表驱动 + 命名子测试 | ✅ | 65 处 `t.Run` |
+| D3 | 竞态检测 | ✅ | `-race` 已进门禁，实测通过 |
+| D4 | 随机顺序 | ✅ | `-shuffle=on` |
+| D5 | 覆盖率统计 | ✅ | agent 95.4 / config 97.5 / llm 94.8 / cli 93.7 / tool 91.3 / readfile 88.9 / cmd 0% |
+| D6 | 覆盖率阈值 | ❌ | CI 只 `go tool cover \| tail -n 1` 打印，可无限下跌 |
+| D7 | fuzz 用例 | ✅ | [FuzzParseStep](../../internal/agent/parser_test.go) |
+| D8 | fuzz 进 CI | ❌ | 只跑 seed corpus，无 `-fuzz`、无定时任务 |
+| D9 | benchmark | ❌ | 0 个 |
+| D10 | goroutine 泄漏检测 | ❌ | 无 goleak，全仓库无 `TestMain` |
+| D11 | `t.Parallel()` | ⚠️ | 0 处；纯内存单测尚可，并发测试阶段会需要 |
+| D12 | 显式 `-timeout` | ⚠️ | 用默认 10 分钟，CI job 也是 10 分钟，容易撞线 |
+| D13 | 集成测试分层 | ⚠️ | 只有 `//go:build unix` 的平台用例，无 `integration` 标签；当前无外部依赖，可接受 |
+
+### 2.5 CI/CD（13 项：6 ✅ / 7 ❌）
+
+| # | 条目 | 结论 | 依据 / 差距 |
+|---|---|---|---|
+| E1 | 触发方式 | ✅ | push main / 所有 PR / 手动 |
+| E2 | 最小权限 | ✅ | `permissions: contents: read` |
+| E3 | 并发取消 | ✅ | 同分支只跑最新 |
+| E4 | job 超时 | ✅ | 10 分钟 |
+| E5 | 跨平台验证 | ✅ | linux 测试 + macos/windows build+vet |
+| E6 | lint job | ❌ | 无 |
+| E7 | 安全 job | ❌ | 无 govulncheck / CodeQL / gosec |
+| E8 | 覆盖率门槛或上报 | ❌ | 无 |
+| E9 | 分支保护 / required checks | ❌ | 实测 `gh api repos/.../branches/main/protection` 返回 404，`main` 未受保护 |
+| E10 | 发布流水线 | ❌ | 无 tag、无 GoReleaser、无 release workflow |
+| E11 | Actions 版本更新 | ❌ | 无 Dependabot 管理 `.github/workflows` |
+| E12 | 依赖缓存 | ✅ | `cache: false` 与零依赖匹配（引入依赖后需改） |
+| E13 | `go mod tidy` 校验 | ❌ | 无；零依赖期无影响，引入首个依赖后必须有 |
+
+E9 优先级最高：CI 再完善，`main` 未受保护就等于红灯也能直接合，门禁形同建议。
+
+### 2.6 依赖与供应链（6 项：3 ✅ / 3 ❌）
+
+| # | 条目 | 结论 | 依据 / 差距 |
+|---|---|---|---|
+| F1 | 零外部依赖 | ✅ | 无 `require`、无 go.sum |
+| F2 | 依赖政策与清单 | ✅ | [dependency_policy.md](../dependency_policy.md) + ADR-0005，先登记后引入 |
+| F3 | 清单门禁自动化 | ❌ | 文档明说当前是人工评审规则 |
+| F4 | govulncheck | ❌ | 未进 CI；且本机版本与 Go 1.27 不兼容，装了跑不了 |
+| F5 | 密钥扫描 | ✅ | GitHub 侧 secret scanning + push protection 均 enabled |
+| F6 | Dependabot 安全更新 | ❌ | 仓库设置显示 `disabled` |
+
+### 2.7 文档与协作（12 项：10 ✅ / 1 ⚠️ / 1 ❌）
+
+| # | 条目 | 结论 | 依据 / 差距 |
+|---|---|---|---|
+| G1 | README | ✅ | 快速开始、配置、flag、退出码、限制齐全 |
+| G2 | 总体设计 | ✅ | [DESIGN.md](../../DESIGN.md)，含目标与非目标、扩展点 |
+| G3 | 模块文档 | ✅ | parser / llm_adapter / tool_definition / read_file / agent_loop / cli |
+| G4 | ADR | ✅ | 5 篇，覆盖协议、安全边界、密钥、文档边界、依赖政策 |
+| G5 | GLOSSARY | ✅ | 术语单一事实源 |
+| G6 | CONTRIBUTING | ✅ | 分支、提交、门禁、PR、评审 |
+| G7 | PR 模板 | ✅ | 动机、方案、影响面、验证、自查 |
+| G8 | CODEOWNERS | ✅ | 核心路径点名到维护者 |
+| G9 | 评审流程 | ✅ | 分诊、门禁、评论规范、合并决策 |
+| G10 | AGENTS.md | ✅ | 红线、检索顺序、文档治理 |
+| G11 | SECURITY.md | ❌ | 无漏洞上报渠道（有安全边界却无披露政策） |
+| G12 | 文档索引一致性 | ⚠️ | `docs/backend.md` 与本报告此前不在 README 列表；本次已补（`mcp.md` 只在 `docs/mcp-design` 分支，未合入） |
+
+## 3. 优先级
+
+### P0：overview.md Phase 0 的进入条件
+
+1. 给 `main` 开分支保护 + required checks（Test / Build macos / Build windows）——把已有 CI 从建议变成门禁。
+2. golangci-lint 三件套：`.golangci.yml` + `make lint` + CI job；版本按 [dependency_policy](../dependency_policy.md) §4.2 先登记。
+3. LICENSE——公开仓库没有许可证，严格说别人无权使用。
+
+### P1：与 Phase 1 并行
+
+4. 覆盖率阈值（total ≥ 90%，readfile ≥ 85%）写进 CI。
+5. `govulncheck` 进 CI + Dependabot 同时管 gomod 与 actions。
+6. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
+7. 定 go.mod 版本策略：留 1.22 还是升 1.24+（可解锁 `os.Root`，正好补 readfile 的 TOCTOU）。
+
+### P2：随 Phase 2/3
+
+8. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
+
+### 当前不建议补
+
+Docker、OpenTelemetry、集成测试框架：项目还没有服务形态与外部依赖，现在加属于过度建设。
+
+## 4. 复现与检查环境
+
+检查环境：`go1.27.3 linux/amd64`、`golangci-lint 2.12.2`（built with go1.26.5）、`staticcheck 2025.1.1`、`gh` 已登录 `jacob-bits`。
+
+~~~bash
+gofmt -l .
+go vet ./...
+go test -race -count=1 ./...
+go test -count=1 -cover ./...
+make cross
+
+# lint：本机因工具链版本不匹配而失败（"no go files to analyze"），仓库侧也尚无配置
+golangci-lint run ./...
+
+# 分支保护：当前返回 404
+gh api repos/jacob-bits/SimpleAgent/branches/main/protection
+~~~
+
+## 5. 维护
+
+- 本文件是基础建设结论的唯一正文；[overview.md](overview.md) 与 README 只放链接，不复述条目。
+- 触发重跑的情况：接入第一个外部依赖、启用分支保护、CI 增加 job、Go 版本变更、引入 lint 配置。
+- 重跑后更新日期、各表结论与 §0 的统计数字；已修复项保留在表中改标 ✅，并删除对应优先级条目。
