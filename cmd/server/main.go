@@ -29,6 +29,7 @@ import (
 	"simpleagent/internal/config"
 	"simpleagent/internal/obs"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/version"
 )
 
 // Exit codes mirror cmd/agent.
@@ -65,6 +66,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	code = exitOK
+	if opts.version {
+		_, _ = fmt.Fprintf(stdout, "server %s\n", version.String())
+		return exitOK
+	}
 
 	cfg, err := config.Load(opts.config)
 	if err != nil {
@@ -248,8 +253,9 @@ func printError(w io.Writer, err error) {
 
 // options are the command-line overrides layered on top of the config file.
 type options struct {
-	config string
-	addr   string
+	config  string
+	addr    string
+	version bool
 }
 
 func parseFlags(args []string, stdout, stderr io.Writer) (options, int) {
@@ -260,6 +266,7 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, int) {
 	var opts options
 	fs.StringVar(&opts.config, "config", "", "JSON configuration file; empty uses built-in defaults")
 	fs.StringVar(&opts.addr, "addr", "", "listen address; overrides server.addr")
+	fs.BoolVar(&opts.version, "version", false, "print build version and exit")
 
 	err := fs.Parse(args)
 	switch {

@@ -166,7 +166,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 | 码 | 含义 | 典型场景 |
 |---:|---|---|
-| 0 | 成功或显示 help | Agent 以 `final_answer` 结束；`-h` |
+| 0 | 成功或显示 help | Agent 以 `final_answer` 结束；`-h`；`-version` |
 | 1 | 运行失败 | LLM/解析/超时/取消/输出写失败 |
 | 2 | 用法或启动期失败 | flag 错误、空问题、配置错误、根目录错误、构造 Agent 失败 |
 
@@ -260,6 +260,7 @@ Examples:
 | `-verbose` | bool | `agent.verbose` | 保留配置值 | 支持 `-verbose=false` |
 | `-allowed-root` | string | `tools.allowed_root` | 保留配置值 | 相对路径基于进程 cwd |
 | `-max-file-bytes` | int64 | `tools.max_file_bytes` | 保留配置值 | >0 |
+| `-version` | bool | 无 | 正常运行 | 打印 `agent <版本> (commit, built)` 后退出 0，不读配置 |
 
 不暴露为 flag 的配置只有密钥相关字段：
 

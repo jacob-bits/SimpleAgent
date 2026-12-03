@@ -1,0 +1,44 @@
+name: Release
+
+# 只有 tag 触发：tag 从 main 上打，见 CONTRIBUTING「发版」
+on:
+  push:
+    tags: ["v*"]
+
+# 创建 Release 与上传产物需要写权限；其余仍按最小权限
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          # 产物用最新稳定版构建：go.mod 的下限只保证可构建，不享有安全修复
+          go-version: stable
+          cache: false
+
+      - name: Build archives
+        run: make dist
+        env:
+          VERSION: ${{ github.ref_name }}
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "${{ github.ref_name }}" in
+            *-*) prerelease="--prerelease" ;;
+          esac
+          gh release create "${{ github.ref_name }}" \
+            dist/*.tar.gz dist/*.zip dist/checksums.txt \
+            --title "${{ github.ref_name }}" \
+            --generate-notes $prerelease

@@ -529,3 +529,14 @@ func freeAddr(t *testing.T) string {
 	}
 	return addr
 }
+
+func TestRunVersion(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"-version"}, &stdout, &stderr)
+	if code != exitOK {
+		t.Fatalf("run() = %d, want %d (stderr: %s)", code, exitOK, stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "server ") || !strings.Contains(stdout.String(), "commit") {
+		t.Fatalf("stdout = %q, want the build version line", stdout.String())
+	}
+}

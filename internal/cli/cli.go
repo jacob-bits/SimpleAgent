@@ -14,6 +14,7 @@ import (
 	"simpleagent/internal/app"
 	"simpleagent/internal/config"
 	"simpleagent/internal/run"
+	"simpleagent/internal/version"
 )
 
 const (
@@ -51,6 +52,8 @@ type flagOptions struct {
 
 	allowedRoot  string
 	maxFileBytes int64
+
+	version bool
 }
 
 type parsedFlags struct {
@@ -65,6 +68,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	parsed, code := parseFlags(args, stdout, stderr)
 	if code != flagDone {
 		return code
+	}
+
+	if parsed.options.version {
+		_, _ = fmt.Fprintf(stdout, "agent %s\n", version.String())
+		return exitOK
 	}
 
 	cfg, err := config.Load(parsed.options.config)
@@ -176,6 +184,8 @@ func registerFlags(fs *flag.FlagSet, opts *flagOptions) {
 
 	fs.StringVar(&opts.allowedRoot, "allowed-root", "", "root directory readable by the file tool")
 	fs.Int64Var(&opts.maxFileBytes, "max-file-bytes", 0, "maximum file size in bytes")
+
+	fs.BoolVar(&opts.version, "version", false, "print build version and exit")
 }
 
 func applyOverrides(cfg *config.Config, opts flagOptions, visited map[string]bool) {
