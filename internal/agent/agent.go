@@ -29,14 +29,17 @@ const (
 
 // Result is the terminal result of one Agent.Run call.
 type Result struct {
-	Answer string
-	Steps  int
-	Reason StopReason
+	Answer   string
+	Steps    int
+	Reason   StopReason
+	Usage    llm.Usage     // summed across every LLM call in the run
+	Duration time.Duration // wall time of the whole run
 }
 
-// Completer is the minimal LLM dependency of the Agent loop.
+// Completer is the minimal LLM dependency of the Agent loop. It returns the
+// full completion result so the loop can account for token usage.
 type Completer interface {
-	Complete(ctx context.Context, messages []llm.Message) (string, error)
+	CompleteResult(ctx context.Context, messages []llm.Message) (llm.Result, error)
 }
 
 // Agent executes a bounded ReAct loop over a tool registry.
@@ -157,14 +160,21 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
 // rc fall back to the Agent's defaults; Events, when set, replaces the trace
 // sink for this run only. The receiver is copied per call, so the override
 // cannot leak into concurrent runs.
-func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (Result, error) {
+func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (result Result, err error) {
 	if strings.TrimSpace(question) == "" {
 		return Result{}, ErrEmptyQuestion
 	}
 	if parent == nil {
 		return Result{}, errors.New("agent: nil context")
 	}
-	a.runID = rc.RunID
+
+	start := time.Now()
+	var usage llm.Usage
+	defer func() {
+		result.Usage = usage
+		result.Duration = time.Since(start)
+	}()
+
 	a.runID = rc.RunID
 	if rc.Events != nil {
 		a.trace = rc.Events
@@ -201,7 +211,7 @@ func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (
 			return a.finish(Result{Steps: step, Reason: StopHistoryBudget}, err)
 		}
 
-		raw, err := a.llm.Complete(runCtx, messages)
+		completion, err := a.llm.CompleteResult(runCtx, messages)
 		if err != nil {
 			if reason, ctxErr := contextStop(parent, runCtx); ctxErr != nil {
 				return a.finish(Result{Steps: step, Reason: reason}, ctxErr)
@@ -214,7 +224,9 @@ func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (
 		if reason, err := contextStop(parent, runCtx); err != nil {
 			return a.finish(Result{Steps: step, Reason: reason}, err)
 		}
+		usage = addUsage(usage, completion.Usage)
 
+		raw := completion.Content
 		st, err := ParseStep(raw)
 		if err != nil {
 			return a.finish(
@@ -305,7 +317,7 @@ func (a Agent) RunWith(parent context.Context, rc RunContext, question string) (
 		})
 	}
 
-	err := fmt.Errorf("%w: %d", ErrMaxSteps, maxSteps)
+	err = fmt.Errorf("%w: %d", ErrMaxSteps, maxSteps)
 	return a.finish(Result{Steps: maxSteps, Reason: StopMaxSteps}, err)
 }
 
@@ -372,6 +384,22 @@ func classifyContextError(err error) (StopReason, error) {
 		return StopTimeout, fmt.Errorf("%w: %w", ErrTimeout, err)
 	}
 	return StopCanceled, fmt.Errorf("%w: %w", ErrCanceled, err)
+}
+
+// addUsage sums token counts across LLM calls in one run.
+func addUsage(total, next llm.Usage) llm.Usage {
+	total.PromptTokens += next.PromptTokens
+	total.CompletionTokens += next.CompletionTokens
+	total.TotalTokens += next.TotalTokens
+	total.PromptCacheHitTokens += next.PromptCacheHitTokens
+	total.PromptCacheMissTokens += next.PromptCacheMissTokens
+	if next.CompletionTokensDetails != nil {
+		if total.CompletionTokensDetails == nil {
+			total.CompletionTokensDetails = &llm.CompletionTokensDetails{}
+		}
+		total.CompletionTokensDetails.ReasoningTokens += next.CompletionTokensDetails.ReasoningTokens
+	}
+	return total
 }
 
 // runContext applies the configured timeout, shortened by a run deadline.

@@ -26,7 +26,7 @@ HTTP、数据库、指标是围绕这三者的管线。**先加 HTTP 而不先�
 | 类别 | 内容 |
 |---|---|
 | 已经可用 | 配置加载与校验、ReAct 循环与 7 类终止守卫、工具契约与参数校验、read_file 边界、CLI 与退出码、httptest 端到端、CI（race/shuffle/gofmt/vet）、parser fuzz |
-| 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`Event`（截断；只有 run id，无 seq/时间戳/持久化）、`Usage`（LLM 层有，Agent 层丢弃） |
+| 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`Event`（截断；只有 run id，无 seq/时间戳/持久化）、`Usage`（已按 Run 累计；成本与账本未做） |
 | 只有设计稿 | MCP 客户端（docs/mcp.md）、LLM 重试/流式、人工审批 |
 | 完全缺失 | HTTP/API 契约、会话与运行状态、持久化、认证授权、多租户、队列与背压、结构化日志/指标/追踪、部署物、评测体系 |
 
@@ -327,7 +327,7 @@ run.finished | run.canceled
 
 - `RunContext/RunSpec` 从 Agent/readfile 构造期移到 Run 调用期（已完成）；
 - 事件模型扩展为 `Event{run_id, seq, ts, type, data}` + `EventSink`（run id 已就位，缺 seq/ts；stderr sink 保持 CLI 不变）；
-- Agent 接收并按 Run 累计 `Usage`，`Result` 增加 usage/cost/duration；
+- Agent 接收并按 Run 累计 `Usage`，`Result` 增加 usage/duration（已完成；cost 需定价表，属 P1）；
 - 现有测试不改断言全绿，CLI 输出逐字节不变。
 
 **验收**：`make check` 通过；CLI 行为零变化；新增的 context 参数有单元测试。

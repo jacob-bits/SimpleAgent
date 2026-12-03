@@ -24,32 +24,37 @@ type completionCall struct {
 
 type scriptedCompleter struct {
 	responses []string
+	usages    []llm.Usage
 	errs      []error
 	calls     []completionCall
 }
 
-func (c *scriptedCompleter) Complete(ctx context.Context, messages []llm.Message) (string, error) {
+func (c *scriptedCompleter) CompleteResult(ctx context.Context, messages []llm.Message) (llm.Result, error) {
 	c.calls = append(c.calls, completionCall{
 		messages: append([]llm.Message(nil), messages...),
 	})
 	index := len(c.calls) - 1
 	if index < len(c.errs) && c.errs[index] != nil {
-		return "", c.errs[index]
+		return llm.Result{}, c.errs[index]
 	}
 	if index < len(c.responses) {
-		return c.responses[index], nil
+		var usage llm.Usage
+		if index < len(c.usages) {
+			usage = c.usages[index]
+		}
+		return llm.Result{Content: c.responses[index], Usage: usage}, nil
 	}
-	return "", errors.New("scripted completer exhausted")
+	return llm.Result{}, errors.New("scripted completer exhausted")
 }
 
 type blockingCompleter struct {
 	calls int
 }
 
-func (b *blockingCompleter) Complete(ctx context.Context, _ []llm.Message) (string, error) {
+func (b *blockingCompleter) CompleteResult(ctx context.Context, _ []llm.Message) (llm.Result, error) {
 	b.calls++
 	<-ctx.Done()
-	return "", ctx.Err()
+	return llm.Result{}, ctx.Err()
 }
 
 type registryCall struct {
