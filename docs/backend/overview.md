@@ -197,7 +197,7 @@ type Executor interface {
 
 | 缺口 | 为什么 | P |
 |---|---|---|
-| HTTP server（Go 1.22 ServeMux 足够） | 不需要引入 web 框架 | P0 |
+| HTTP server | 已用 `net/http` 落地；路由层确定改用 chi，见 [stack.md](stack.md) §1 决策 7 | P0 |
 | 中间件链（recover/request-id/超时/鉴权/限流/访问日志/指标） | 健壮性的主要落点 | P0 |
 | 配置分层（env 覆盖、12-factor） | 现在只有 JSON 文件 + flag，容器化不便 | P1 |
 | 部署物（Dockerfile、健康探针） | 无法交付 | P1 |
