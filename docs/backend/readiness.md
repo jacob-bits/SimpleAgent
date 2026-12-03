@@ -76,11 +76,11 @@
 | E4 | job 超时 | ✅ | 10 分钟 |
 | E5 | 跨平台验证 | ✅ | linux 测试 + macos/windows build+vet |
 | E6 | lint job | ❌ | 无 |
-| E7 | 安全 job | ❌ | 无 govulncheck / CodeQL / gosec |
+| E7 | 安全 job | ✅ | CI 的 Vulnerability job 跑 govulncheck v1.10.0；CodeQL / gosec 仍未接入 |
 | E8 | 覆盖率门槛或上报 | ✅ | 同 D6：`make cover` 进 CI，低于门槛直接失败 |
-| E9 | 分支保护 / required checks | ✅ | ruleset `protect-main` 自 2026-11-14 生效：禁删/禁强推、只允许 squash、要求 3 项检查（Test / Build macos / Build windows） |
+| E9 | 分支保护 / required checks | ✅ | `protect-main` 与 `protect-dev` 都生效：禁删/禁强推/线性历史/只允许 squash，要求 6 项检查（Test / Test (stable) / Lint / Vulnerability / Build macos / Build windows） |
 | E10 | 发布流水线 | ❌ | 无 tag、无 GoReleaser、无 release workflow |
-| E11 | Actions 版本更新 | ❌ | 无 Dependabot 管理 `.github/workflows` |
+| E11 | Actions 版本更新 | ✅ | `.github/dependabot.yml` 管 `gomod` 与 `github-actions`，每周检查、目标分支 `dev` |
 | E12 | 依赖缓存 | ✅ | `cache: false` 与零依赖匹配（引入依赖后需改） |
 | E13 | `go mod tidy` 校验 | ❌ | 无；零依赖期无影响，引入首个依赖后必须有 |
 
@@ -93,9 +93,9 @@
 | F1 | 零外部依赖 | ✅ | 无 `require`、无 go.sum |
 | F2 | 依赖政策与清单 | ✅ | [dependency_policy.md](../dependency_policy.md) + ADR-0005，先登记后引入 |
 | F3 | 清单门禁自动化 | ❌ | 文档明说当前是人工评审规则 |
-| F4 | govulncheck | ❌ | 未进 CI；且本机版本与 Go 1.27 不兼容，装了跑不了 |
+| F4 | govulncheck | ✅ | v1.10.0 进 CI，跑在最新稳定 Go 上；本地 Go 1.27 实测 `No vulnerabilities found` |
 | F5 | 密钥扫描 | ✅ | GitHub 侧 secret scanning + push protection 均 enabled |
-| F6 | Dependabot 安全更新 | ❌ | 仓库设置显示 `disabled` |
+| F6 | Dependabot 安全更新 | ✅ | `automated-security-fixes` 已开启，配合 `.github/dependabot.yml` |
 
 ### 2.7 文档与协作（12 项：11 ✅ / 1 ❌）
 
@@ -125,12 +125,11 @@
 
 ### P1：与 Phase 1 并行
 
-3. `govulncheck` 进 CI + Dependabot 同时管 gomod 与 actions。
-4. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
+3. 版本号：`-version` flag + ldflags + 首个 git tag + GoReleaser。
 
 ### P2：随 Phase 2/3
 
-5. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
+4. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
 
 ### 当前不建议补
 
