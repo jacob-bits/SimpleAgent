@@ -52,6 +52,27 @@ func (c Context) Call() Call {
 	return Call{RunID: c.RunID, Principal: c.Principal, Roots: c.Spec.AllowedRoots}
 }
 
+// State is the lifecycle state of one managed run.
+type State string
+
+const (
+	StateQueued    State = "queued"
+	StateRunning   State = "running"
+	StateSucceeded State = "succeeded"
+	StateFailed    State = "failed"
+	StateCanceled  State = "canceled"
+)
+
+// Terminal reports whether the run has reached a final state.
+func (s State) Terminal() bool {
+	switch s {
+	case StateSucceeded, StateFailed, StateCanceled:
+		return true
+	default:
+		return false
+	}
+}
+
 // NewID returns a random 128-bit run identifier as 32 hex characters.
 func NewID() (string, error) {
 	var b [16]byte

@@ -25,6 +25,25 @@ func TestNewID(t *testing.T) {
 	}
 }
 
+func TestStateTerminal(t *testing.T) {
+	tests := []struct {
+		state State
+		want  bool
+	}{
+		{StateQueued, false},
+		{StateRunning, false},
+		{StateSucceeded, true},
+		{StateFailed, true},
+		{StateCanceled, true},
+		{State("unknown"), false},
+	}
+	for _, tt := range tests {
+		if got := tt.state.Terminal(); got != tt.want {
+			t.Errorf("%q.Terminal() = %v, want %v", tt.state, got, tt.want)
+		}
+	}
+}
+
 func TestContextCall(t *testing.T) {
 	ctx := Context{
 		RunID:     "run-1",
