@@ -22,7 +22,7 @@
    ↓
 Agent.Run(ctx, question)
    ↓  system prompt + user question
-llm.Completer.Complete()
+llm.Completer.CompleteResult()
    ↓  raw string
 ParseStep(raw)
    ↓  Step / *ParseError
@@ -150,11 +150,11 @@ config.Validate() 负责完整配置校验；agent.New() 仍会重新校验运�
 
 ~~~go
 type Completer interface {
-    Complete(ctx context.Context, messages []llm.Message) (string, error)
+    CompleteResult(ctx context.Context, messages []llm.Message) (llm.Result, error)
 }
 ~~~
 
-llm.Client 已实现该接口。Agent 只关心返回的字符串，不直接读取 Result.Usage 或 ReasoningContent；token/reasoning trace 由 LLM Adapter 自己负责。
+llm.Client 已实现该接口。Agent 用 `Content` 解析步骤，并把每次调用的 `Usage` 累加进 `Result.Usage`；`ReasoningContent` 仍由 LLM Adapter 负责，不进入 Agent 逻辑。
 
 ### 4.3 Agent、New 与 Run
 
@@ -212,9 +212,11 @@ const (
 )
 
 type Result struct {
-    Answer string
-    Steps  int
-    Reason StopReason
+    Answer   string
+    Steps    int
+    Reason   StopReason
+    Usage    llm.Usage
+    Duration time.Duration
 }
 ~~~
 
@@ -225,6 +227,8 @@ type Result struct {
 | Answer | 仅 StopFinalAnswer 非空；失败时为空 |
 | Steps | 终止/成功时所在的 1-based 轮次；预算或取消发生在 LLM 调用前时仍记该轮；不是工具调用次数 |
 | Reason | 成功或失败的原因 |
+| Usage | 本次 Run 所有 LLM 调用的 token 汇总；失败前已发生的调用仍计入 |
+| Duration | Run 的墙钟耗时；输入非法（空问题或 nil context）时为零 |
 
 成功时 Run 返回 Result{Answer, Steps, StopFinalAnswer} 和 nil error；其余所有 Result 都伴随非 nil error。
 
@@ -308,7 +312,9 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
             return a.finish(Result{Steps: step, Reason: StopHistoryBudget}, err)
         }
 
-        raw, err := a.llm.Complete(runCtx, messages)
+        completion, err := a.llm.CompleteResult(runCtx, messages)
+        raw := completion.Content
+        usage = addUsage(usage, completion.Usage)
         if err != nil {
             if reason, ctxErr := contextStop(parent, runCtx); ctxErr != nil {
                 return a.finish(Result{Steps: step, Reason: reason}, ctxErr)

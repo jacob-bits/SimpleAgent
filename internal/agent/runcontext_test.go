@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"simpleagent/internal/llm"
 	"simpleagent/internal/run"
 	"simpleagent/internal/tool"
 )
@@ -142,5 +143,31 @@ func TestRunWithCallReachesTool(t *testing.T) {
 	}
 	if len(got.Roots) != 2 || got.Roots[1] != "/srv/b" {
 		t.Fatalf("roots = %v, want the run spec roots", got.Roots)
+	}
+}
+
+func TestRunUsageAndDuration(t *testing.T) {
+	completer := &scriptedCompleter{
+		responses: []string{readAction, finalAnswer},
+		usages: []llm.Usage{
+			{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+			{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10},
+		},
+	}
+	registry := &scriptedRegistry{
+		defs:    []tool.ToolDefinition{testDefinition()},
+		results: []tool.ToolResult{{Success: true, Output: "ok"}},
+	}
+	a := newTestAgent(t, testConfig(), completer, registry)
+
+	result, err := a.Run(context.Background(), "question")
+	if err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	if result.Usage.PromptTokens != 17 || result.Usage.CompletionTokens != 8 || result.Usage.TotalTokens != 25 {
+		t.Fatalf("usage = %+v, want summed tokens", result.Usage)
+	}
+	if result.Duration <= 0 {
+		t.Fatalf("duration = %v, want > 0", result.Duration)
 	}
 }
