@@ -1,6 +1,6 @@
 # Phase 1 设计：单实例 HTTP 服务
 
-> 状态：设计稿，未实施 · 日期：2026-12-03
+> 状态：已实施（Phase 1，四个 PR 见 §13）· 日期：2026-12-03
 > 上游：[overview.md](overview.md) §7 Phase 1、[readiness.md](readiness.md)
 > 相关：[p0-design.md](p0-design.md)（P0 前置设计）
 
