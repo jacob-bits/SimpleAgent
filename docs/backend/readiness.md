@@ -64,7 +64,7 @@
 | D10 | goroutine 泄漏检测 | ❌ | 无 goleak，全仓库无 `TestMain` |
 | D11 | `t.Parallel()` | ⚠️ | 0 处；纯内存单测尚可，并发测试阶段会需要 |
 | D12 | 显式 `-timeout` | ⚠️ | 用默认 10 分钟，CI job 也是 10 分钟，容易撞线 |
-| D13 | 集成测试分层 | ⚠️ | 只有 `//go:build unix` 的平台用例，无 `integration` 标签；当前无外部依赖，可接受 |
+| D13 | 集成测试分层 | ⚠️ | 只有 `//go:build unix` 的平台用例，无 `integration` 标签；当前只有一个模块依赖，可接受 |
 
 ### 2.5 CI/CD（13 项：7 ✅ / 6 ❌）
 
@@ -81,8 +81,8 @@
 | E9 | 分支保护 / required checks | ✅ | `protect-main` 与 `protect-dev` 都生效：禁删/禁强推/线性历史/只允许 squash，要求 6 项检查（Test / Test (stable) / Lint / Vulnerability / Build macos / Build windows） |
 | E10 | 发布流水线 | ✅ | [release.yml](../../.github/workflows/release.yml)：tag `v*` 触发，6 平台归档 + checksums + GitHub Release；零外部工具（`make dist` + `gh`） |
 | E11 | Actions 版本更新 | ✅ | `.github/dependabot.yml` 管 `gomod` 与 `github-actions`，每周检查、目标分支 `dev` |
-| E12 | 依赖缓存 | ✅ | `cache: false` 与零依赖匹配（引入依赖后需改） |
-| E13 | `go mod tidy` 校验 | ❌ | 无；零依赖期无影响，引入首个依赖后必须有 |
+| E12 | 依赖缓存 | ✅ | 每个 job `cache: true`，按 go.sum 缓存模块 |
+| E13 | `go mod tidy` 校验 | ✅ | Test job 跑 `go mod tidy` 后比对 `go.mod` / `go.sum`，有漂移即失败 |
 
 补检：classic protection API（`/branches/main/protection`）不反映 ruleset，必须查 `/rulesets`。`required_status_checks` 只认 job 名，新增 job（如 Lint）必须同步写进 ruleset；`strict_required_status_checks_policy` 要求分支基于最新 `main`。
 
@@ -90,9 +90,9 @@
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
-| F1 | 零外部依赖 | ✅ | 无 `require`、无 go.sum |
+| F1 | 外部依赖受控 | ✅ | 唯一模块依赖 chi v5.5.0（零传递依赖、MIT）；不再零依赖 |
 | F2 | 依赖政策与清单 | ✅ | [dependency_policy.md](../dependency_policy.md) + ADR-0005，先登记后引入 |
-| F3 | 清单门禁自动化 | ❌ | 文档明说当前是人工评审规则 |
+| F3 | 清单门禁自动化 | ✅ | Test job 的 Dependency manifest check：非主模块未在 §4 登记即失败 |
 | F4 | govulncheck | ✅ | v1.10.0 进 CI，跑在最新稳定 Go 上；抬到 1.26 的触发点就是它在 1.25 上报的可达漏洞 |
 | F5 | 密钥扫描 | ✅ | GitHub 侧 secret scanning + push protection 均 enabled |
 | F6 | Dependabot 安全更新 | ✅ | `automated-security-fixes` 已开启，配合 `.github/dependabot.yml` |

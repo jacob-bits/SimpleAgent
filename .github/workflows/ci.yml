@@ -31,8 +31,8 @@ jobs:
         with:
           # 下限来自 go.mod：这里验证"声明的下限真的能构建"
           go-version-file: go.mod
-          # 当前零依赖、没有 go.sum，缓存没有收益；引入模块依赖后改成 cache: true
-          cache: false
+          # 有 go.sum 后缓存模块下载，省掉每次 job 的重复拉取
+          cache: true
 
       - name: Check formatting
         # 与本地共用同一条命令，避免两处规则漂移
@@ -43,6 +43,24 @@ jobs:
 
       - name: go build
         run: go build ./...
+
+      - name: go mod tidy
+        # 依赖变更必须落在 go.mod/go.sum 里，不允许"本地能构建、CI 才炸"
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: Dependency manifest check
+        # 每个非主模块都必须在 docs/dependency_policy.md §4 登记
+        run: |
+          missing=0
+          for mod in $(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all); do
+            if ! grep -qF -- "$mod" docs/dependency_policy.md; then
+              echo "::error::$mod is missing from docs/dependency_policy.md §4"
+              missing=1
+            fi
+          done
+          exit $missing
 
       - name: go test
         run: go test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
@@ -84,7 +102,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
@@ -131,7 +149,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: go build
         run: go build ./...

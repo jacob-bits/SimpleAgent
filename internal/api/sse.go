@@ -7,13 +7,15 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 )
 
 const sseHeartbeat = 15 * time.Second
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r.Context())
-	id := r.PathValue("id")
+	id := chi.URLParam(r, "id")
 
 	after := int64(0)
 	if raw := r.Header.Get("Last-Event-ID"); raw != "" {
