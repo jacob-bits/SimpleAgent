@@ -1,9 +1,9 @@
 name: CI
 
-# 触发时机：main 推送、所有 PR、以及手动触发
+# 触发时机：main/dev 推送、所有 PR、以及手动触发
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -54,6 +54,26 @@ jobs:
 
       - name: Coverage summary
         run: go tool cover -func=coverage.out | tail -n 1
+
+  # 静态检查：独立 job，失败原因可与测试区分；job 名即 ruleset required check 的 context
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
 
   # 跨平台编译检查：readfile 里有 //go:build unix 的测试文件，平台差异值得盯住
   build:

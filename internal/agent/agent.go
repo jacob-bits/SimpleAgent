@@ -92,7 +92,7 @@ func New(
 
 	systemPrompt, err := buildSystemPrompt(registry.Definitions())
 	if err != nil {
-		return nil, fmt.Errorf("%w: build system prompt: %v", config.ErrInvalidConfig, err)
+		return nil, fmt.Errorf("%w: build system prompt: %w", config.ErrInvalidConfig, err)
 	}
 
 	a := &Agent{
@@ -230,7 +230,7 @@ func (a *Agent) Run(parent context.Context, question string) (Result, error) {
 		if err != nil {
 			return a.finish(
 				Result{Steps: step, Reason: StopInvalidOutput},
-				fmt.Errorf("%w: step %d: %v", ErrInvalidOutput, step, err),
+				fmt.Errorf("%w: step %d: %w", ErrInvalidOutput, step, err),
 			)
 		}
 		if sig == lastSig {
@@ -340,9 +340,9 @@ func contextStop(parent, runCtx context.Context) (StopReason, error) {
 
 func classifyContextError(err error) (StopReason, error) {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return StopTimeout, fmt.Errorf("%w: %v", ErrTimeout, err)
+		return StopTimeout, fmt.Errorf("%w: %w", ErrTimeout, err)
 	}
-	return StopCanceled, fmt.Errorf("%w: %v", ErrCanceled, err)
+	return StopCanceled, fmt.Errorf("%w: %w", ErrCanceled, err)
 }
 
 func historyBytes(messages []llm.Message) int {

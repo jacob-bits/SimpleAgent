@@ -18,7 +18,7 @@
 ## 2. 全流程
 
 ```text
-sync main ─► branch ─► atomic commits ─► make check ─► push fork ─► PR
+sync dev ─► branch ─► atomic commits ─► make check ─► push fork ─► PR
                                                                      │
                                            CI 3 checks ─► review ─► squash merge
                                                                      │
@@ -32,8 +32,9 @@ sync main ─► branch ─► atomic commits ─► make check ─► push fork
 ### 3.1 分支
 
 - 命名 `<type>/<slug>`，需要时带 issue 编号，例如 `fix/12-symlink-escape`
-- 从最新 `main` 切出；合并前 `git rebase origin/main`，禁止把 `main` merge 进分支
-- 生命周期不超过 3 天；不使用 `develop`、`release/*` 等长期分支
+- 从最新 `dev` 切出；合并前 `git rebase origin/dev`，禁止把 `dev` merge 进分支
+- 生命周期不超过 3 天；`dev` 是唯一允许的长期集成分支，`main` 只接收发布 PR 与热修
+- 热修从 `main` 切出，合并后 24 小时内 cherry-pick 回 `dev`
 - 一个分支只做一件事，对应一个 PR
 
 ### 3.2 提交信息
@@ -97,7 +98,7 @@ sync main ─► branch ─► atomic commits ─► make check ─► push fork
 
 ### 3.6 提交前自查
 
-- [ ] 分支名符合约定，基于最新 `main`
+- [ ] 分支名符合约定，基于最新 `dev`
 - [ ] 提交信息符合 Conventional Commits，一个提交一件事
 - [ ] `make check` 全绿
 - [ ] 新增或修改的逻辑有测试，覆盖失败路径
@@ -190,7 +191,11 @@ gh pr merge <n> --squash --delete-branch
 
 ## 5. 仓库硬约束
 
-### 5.1 分支保护（ruleset `protect-main`）
+### 5.1 分支保护
+
+两条长期分支各有一个 ruleset，规则相同，只有 `conditions` 不同。
+
+#### 5.1.1 protect-main（发布）
 
 | 规则 | 作用 |
 | --- | --- |
@@ -233,6 +238,41 @@ JSON
 
 注意：`pull_request` 的五个参数字段全部必填，缺一个会返回 422 `data matches no possible input`。
 
+#### 5.1.2 protect-dev（集成）
+
+`dev` 建立后立即创建，规则与 `protect-main` 相同，只有 `conditions` 指向 `refs/heads/dev`：
+
+```bash
+gh api -X POST repos/jacob-bits/SimpleAgent/rulesets --input - <<'JSON'
+{
+  "name": "protect-dev",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/heads/dev"], "exclude": [] } },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    { "type": "required_linear_history" },
+    { "type": "pull_request", "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": true,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": true,
+        "allowed_merge_methods": ["squash"] } },
+    { "type": "required_status_checks", "parameters": {
+        "strict_required_status_checks_policy": true,
+        "required_status_checks": [
+          { "context": "Test" },
+          { "context": "Build (macos-latest)" },
+          { "context": "Build (windows-latest)" } ] } }
+  ]
+}
+JSON
+```
+
+`Lint` job 合入后，把 `Lint` 追加到两个 ruleset 的 `required_status_checks`。
+
 ### 5.2 合并方式
 
 ```bash
@@ -264,7 +304,7 @@ gh api -X PATCH repos/jacob-bits/SimpleAgent \
 | 场景 | 处理 |
 | --- | --- |
 | CI 红 | 本地 `make check` 复现，只修根因 |
-| 冲突 | 分支内 `git rebase origin/main`，用 `--force-with-lease` 推送 |
+| 冲突 | 分支内 `git rebase origin/dev`，用 `--force-with-lease` 推送 |
 | 首次贡献者 CI 待批 | 维护者点 “Approve and run workflows” |
 | 推送被拒（账号不符） | 检查 `.agent/token` 与 credential helper |
 | 推送被拒（permission denied） | 全局 `gh auth setup-git` 的 helper 抢占，仓库内重置 helper 列表 |

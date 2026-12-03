@@ -71,7 +71,7 @@ func (m *mockLLM) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if m.statusCode != http.StatusOK {
 		w.WriteHeader(m.statusCode)
-		fmt.Fprint(w, "{\"error\":{\"message\":\"mock failure\"}}")
+		_, _ = fmt.Fprint(w, "{\"error\":{\"message\":\"mock failure\"}}")
 		return
 	}
 	if index >= len(m.responses) {
@@ -85,7 +85,7 @@ func (m *mockLLM) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w,
+	_, _ = fmt.Fprintf(w,
 		"{\"id\":\"mock\",\"model\":\"mock\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":%s},\"finish_reason\":\"stop\"}]}",
 		content,
 	)
@@ -221,7 +221,7 @@ func TestRunTerminalStdinWithoutQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(os.DevNull) error = %v", err)
 	}
-	defer devNull.Close()
+	defer func() { _ = devNull.Close() }()
 
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), nil, devNull, &stdout, &stderr)

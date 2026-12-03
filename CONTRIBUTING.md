@@ -1,26 +1,27 @@
 # 贡献指南
 
-本仓库采用主干开发（trunk-based）：`main` 始终可发布，所有变更通过短生命周期分支和 Pull Request 进入，并以 squash 方式合并。本文档说明从切分支到合并的完整规范。
+本仓库采用两分支模型：`main` 是发布分支，始终可发布；`dev` 是集成分支，所有常规变更通过短生命周期分支和 Pull Request 进入 `dev`，再经发布 PR 进入 `main`，合并方式为 squash。本文档说明从切分支到合并的完整规范。
 
 ## 开发环境
 
 - Go 1.22 及以上（以 `go.mod` 为准）
+- `golangci-lint` v2.15.0（`make check` 会运行）：`go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0`
 - 标准库优先；引入外部依赖须先在 [docs/dependency_policy.md](docs/dependency_policy.md) 登记清单并获确认
 - 可选：`gh` CLI（命令行创建和查看 PR）；修改 `.github/workflows/` 时需要 `workflow` scope
 - 质量门禁的覆盖范围与已知缺口见 [docs/backend/readiness.md](docs/backend/readiness.md)
 
 ## 工作流程
 
-1. 同步主干并切分支
+1. 同步 `dev` 并切分支
 2. 改动代码与测试
 3. 运行本地门禁 `make check`
 4. 原子提交，信息符合约定
 5. 推送并创建 Draft PR
 6. CI 全绿后转正、评审、squash 合并
-7. 删除分支并同步主干
+7. 删除分支并同步 `dev`
 
 ```bash
-git switch main && git pull --ff-only
+git switch dev && git pull --ff-only
 git switch -c fix/12-symlink-escape
 
 # ... 改动 ...
@@ -34,7 +35,7 @@ gh pr create --fill --draft
 # CI 通过后
 gh pr ready
 gh pr merge --squash --delete-branch
-git switch main && git pull --ff-only && git branch -d fix/12-symlink-escape
+git switch dev && git pull --ff-only && git branch -d fix/12-symlink-escape
 ```
 
 推荐全局配置，避免本地产生意外的 merge commit：
@@ -42,6 +43,16 @@ git switch main && git pull --ff-only && git branch -d fix/12-symlink-escape
 ```bash
 git config --global pull.ff only
 ```
+
+## 分支模型
+
+| 分支 | 角色 | 接收的 PR |
+| --- | --- | --- |
+| `main` | 发布分支，始终可发布 | `dev` 的发布 PR、`fix/hotfix-*` |
+| `dev` | 集成分支 | 所有常规变更 |
+| `<type>/<slug>` | 短期工作分支（≤3 天） | 无 |
+
+`dev` 是唯一允许的长期分支。热修从 `main` 切出，合并进 `main` 后 24 小时内 cherry-pick 回 `dev`。
 
 ## 分支命名
 
@@ -53,9 +64,10 @@ git config --global pull.ff only
 
 `type` 与提交类型一致（见下）。约定：
 
-- 从最新 `main` 切出，生命周期尽量不超过 3 天
-- 合并前 `git rebase origin/main`，不要把 `main` merge 进分支
-- 不使用 `develop`、`release/*` 等长期分支，也不直接向 `main` 推送
+- 从最新 `dev` 切出，生命周期尽量不超过 3 天
+- 合并前 `git rebase origin/dev`，不要把 `dev` merge 进分支
+- 只有 `dev` 是长期分支；不使用 `develop`、`release/*` 等其它长期分支
+- 不直接向 `main` 或 `dev` 推送
 
 ## 提交信息
 
@@ -93,7 +105,7 @@ git config --global pull.ff only
 - 一个提交只做一件事，且能独立通过编译
 - 破坏性变更在 footer 写 `BREAKING CHANGE: ...`
 - 关联 issue 用 `Closes #12`
-- 分支内允许 `fixup!` 提交；由于合并时使用 squash，最终进入 `main` 的信息由 **PR 标题** 决定，标题必须符合上述格式
+- 分支内允许 `fixup!` 提交；由于合并时使用 squash，最终进入 `dev` 的信息由 **PR 标题** 决定，标题必须符合上述格式
 
 示例：
 
@@ -163,4 +175,4 @@ git config --local core.hooksPath .githooks
 
 ## 许可证
 
-本仓库尚未声明开源许可证。补充 LICENSE 之前，外部贡献请先与维护者确认授权方式。
+本仓库采用 [MIT](LICENSE) 许可证。

@@ -66,7 +66,7 @@ func TestReadCapped(t *testing.T) {
 func TestParseHTTPError(t *testing.T) {
 	resp := &http.Response{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized"}
 	httpErr := parseHTTPError(resp, []byte(`{"error":{"message":"bad key","type":"invalid_request_error"}}`))
-	if httpErr.StatusCode != 401 || httpErr.Message != "bad key" {
+	if httpErr.StatusCode != http.StatusUnauthorized || httpErr.Message != "bad key" {
 		t.Fatalf("HTTPError = %+v", httpErr)
 	}
 

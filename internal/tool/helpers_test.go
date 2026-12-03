@@ -37,15 +37,6 @@ func baseDefinition(name string) tool.ToolDefinition {
 	}
 }
 
-func mustJSON(t *testing.T, value any) []byte {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	return raw
-}
-
 func jsonEqual(t *testing.T, got []byte, want string) {
 	t.Helper()
 	var gotValue, wantValue any
