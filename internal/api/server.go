@@ -120,6 +120,10 @@ func writeErrorJSON(w http.ResponseWriter, r *http.Request, status int, code, me
 
 func (s *Server) writeMappedError(w http.ResponseWriter, r *http.Request, err error) {
 	status, code, retryable := statusFor(err)
+	if errors.Is(err, runmgr.ErrQueueFull) {
+		// The queue drains as workers finish; one second is a hint, not a promise.
+		w.Header().Set("Retry-After", "1")
+	}
 	message := err.Error()
 	if status == http.StatusInternalServerError {
 		message = "internal error"
