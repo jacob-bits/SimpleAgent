@@ -71,6 +71,8 @@ func TestStartReturnsTheStoreError(t *testing.T) {
 
 	if _, err := m.Start(context.Background(), runmgr.Request{TenantID: "acme", Question: "q"}); err == nil {
 		t.Fatal("Start() error = nil, want the store error")
+	} else if !errors.Is(err, runmgr.ErrStoreUnavailable) {
+		t.Fatalf("Start() error = %v, want ErrStoreUnavailable", err)
 	}
 	if records, _ := m.List(context.Background(), "acme", 10, ""); len(records) != 0 {
 		t.Fatalf("List() = %d runs, want none", len(records))
@@ -168,4 +170,21 @@ func waitEvent(t *testing.T, st store.Store, tenantID, id string, n int) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("run %s never produced %d event(s)", id, n)
+}
+
+type cancelErrorStore struct {
+	store.Store
+	err error
+}
+
+func (c cancelErrorStore) CancelQueued(context.Context, string, string) (bool, error) {
+	return false, c.err
+}
+
+func TestCancelMarksStoreFailures(t *testing.T) {
+	fs := cancelErrorStore{Store: memory.New(), err: errors.New("boom")}
+	m := newManagerWithStore(t, quietConfig(), &scriptedRunner{}, fs)
+	if err := m.Cancel("acme", "run-1"); !errors.Is(err, runmgr.ErrStoreUnavailable) {
+		t.Fatalf("Cancel() error = %v, want ErrStoreUnavailable", err)
+	}
 }
