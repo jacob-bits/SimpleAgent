@@ -93,18 +93,17 @@ go run ./cmd/server -config config.example.yaml
 
 对外提供服务需要显式配置租户根目录，再通过 `server.api_keys_env` 指向的环境变量提供 Key：
 
-~~~json
-"server": {
-  "addr": "0.0.0.0:8080",
-  "tenants": {
-    "acme": { "allowed_roots": ["/srv/acme/docs"] }
-  }
-}
+~~~yaml
+server:
+  addr: 0.0.0.0:8080
+  tenants:
+    acme:
+      allowed_roots: ["/srv/acme/docs"]
 ~~~
 
 ~~~bash
 export SIMPLEAGENT_API_KEYS="acme:secret"   # tenant:secret[,tenant:secret]
-go run ./cmd/server -config config.json
+go run ./cmd/server -config config.yaml
 ~~~
 
 一次调用的往返：
@@ -198,6 +197,8 @@ examples/           演示文本
 - [后端化缺口分析](docs/backend/overview.md)
 - [后端选型清单](docs/backend/stack.md)
 - [后端化前置要求（基础建设检查）](docs/backend/readiness.md)
+- [Phase 1 服务设计](docs/backend/phase1.md)
+- [Phase 2 持久化与恢复](docs/backend/phase2.md)（已实施）
 - [Parser 详细设计](docs/parser.md)
 - [LLM Adapter 详细设计](docs/llm_adapter.md)
 - [工具定义设计](docs/tool_definition.md)

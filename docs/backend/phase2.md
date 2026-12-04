@@ -1,6 +1,6 @@
 # Phase 2 设计：持久化与恢复
 
-> 状态：实施中（第 0–2 步已落地）· 日期：2026-12-04
+> 状态：已实施（第 0–5 步全部落地，实现口径见 §15）· 日期：2026-12-04
 > 上游：[overview.md](overview.md) §7 Phase 2、§5 数据模型；[readiness.md](readiness.md)
 > 相关：[phase1.md](phase1.md)（单实例服务）、[stack.md](stack.md)（选型与版本）、[dependency_policy.md](../dependency_policy.md)
 
@@ -15,7 +15,7 @@
 | 迁移 | 自写约 80 行：`//go:embed` + `schema_migrations` + advisory lock；不引 goose / golang-migrate |
 | 指标 | Prometheus SDK `v1.25.0`（stack §1 决策 2），`/metrics` 与主 mux 同端口 |
 | 幂等 | `Idempotency-Key` 头 + 唯一约束；同 hash 返回原 run，不同 hash 返回 422 |
-| 账本 | 本阶段只做**结算**（按 usage 与工具调用记账）；预扣与配额留到 Phase 3 |
+| 账本 | 本阶段只做**结算**（每个终态 run 一行，按 usage 记账）；预扣、工具计费与配额留到 Phase 3 |
 | 恢复 | `worker_id` + `heartbeat_at` + reaper：超时未心跳的 `running` 标为 `interrupted` |
 | 保留期 | `retention.days`（默认 30）；过期清事件与正文，账本与 run 头保留 |
 | OIDC | 不在本阶段（stack 决策 5 顺延到 Phase 3） |
@@ -97,7 +97,7 @@ Schema 的正文是 [migrations/0001_init.sql](../../migrations/0001_init.sql)�
 ## 7. 幂等与账本
 
 - **幂等**：`INSERT ... ON CONFLICT (tenant_id, key) DO NOTHING RETURNING`。冲突时读原行：`request_hash` 相同 → 返回原 run（202，同一个 id）；不同 → `422 IDEMPOTENCY_CONFLICT`。并发重复提交由唯一约束裁决。
-- **账本**：每次 LLM 完成写 `kind=llm, unit=token`，每次工具调用写 `kind=tool, unit=call`；`cost_fen` 由定价表换算（定价表属 Phase 3，本阶段先记 0 或配置值）。`entry_type` 预留 `hold`，但只写 `settle`。
+- **账本**：每个终态 run 结算一行 `kind=llm, unit=token, quantity=总 token`；`cost_fen` 由定价表换算（定价表属 Phase 3，本阶段固定 0）。`entry_type` 预留 `hold`，但只写 `settle`。工具调用计费（`kind=tool, unit=call`）随 `tool_invocations` 一起留到 Phase 3；粒度与理由见 §15.8。
 
 ## 8. 指标与 `/metrics`
 
@@ -225,7 +225,7 @@ retention:
 4. 结算账本 + `/metrics` + 保留期 sweeper + `/readyz` 探活。
 5. 文档收口：stack / readiness 更新、phase2 从设计稿转已实施。
 
-第 0–2 步已落地；第 3 步拆成三个 PR（见 §15.5），4–5 未开始。
+第 0–5 步全部落地：第 3 步拆成三个 PR（见 §15.5），第 4 步的落地口径见 §15.8，第 5 步即本节与各文档的状态更新。
 
 ## 14. 已决事项（2026-12-04）
 
@@ -321,6 +321,24 @@ retention:
 
 **读路径**：`Manager.Get/List` 改为带 `ctx` 的签名，handler 传 `r.Context()`（已有 30s 请求超时）。**不用** `WithoutCancel`——它是给「必须活过请求」的写与审计用的，返回给客户端的读应随请求取消。
 
-**SSE 回放**：3.1b 继续用进程内 ring（此时 store 还是 memory，记录本身就在内存，语义自洽）；**3.2 必须把 backlog 换成 `store.Events(afterSeq)`**，并保持顺序：先挂 live 订阅 → 按 `seq` 回放 → 按 `seq` 去重。否则 Postgres 下重启后 run 还在、事件还在，但 SSE 回放不出来——这是最难排查的「看起来正常」的 bug。
+**SSE 回放**：3.1b 继续用进程内 ring（此时 store 还是 memory，记录本身就在内存，语义自洽）；**3.2 必须把 backlog 换成 `store.Events(afterSeq)`**，并保持顺序：先挂 live 订阅 → 按 `seq` 回放 → 按 `seq` 去重。否则 Postgres 下重启后 run 还在、事件还在，但 SSE 回放不出来——这是最难排查的「看起来正常」的 bug。**3.2 已按此落地**（#46）：`Subscribe` 先注册 live、再读 `store.Events(afterSeq)`、按 `seq` 去重，ring 已删除。
 
 **StartRun 的删除条件**：只在引入 Claim 的同一 PR 里删（即 3.1b），并把契约测试从 `StartRun` 组替换为 claim 组：claim 成功迁移、重复 claim 不返回同一条、已 claim 的不可再 claim、claim 后 Finish 合法、claim 空队列返回 false。
+
+### 15.8 第 4 步落地细节：结算、指标与保留期
+
+> 2026-12-04 评审后补充。§7–§9 的目标态不变；两者冲突时以本节为准。
+
+**结算粒度**：按终态 run 写一行（`kind=llm`、`entry_type=settle`、`unit=token`、`quantity=usage.Total`），不是每次 LLM 调用。编排层拿到的是 run 级汇总（`agent.Result.Usage` 本身由每次调用累加），按调用结算要改 `Completer` 回调链、新增逐次落库，而定价按 token 计价，run 级粒度已经够用。行的形状与写入条件只在 `store.Outcome.Settlement()` 里定义，memory 与 Postgres 都照它写，契约测试读回校验；`cost_fen` 固定 0，定价表属 Phase 3。
+
+**工具调用的账本**：`kind=tool, unit=call` 本阶段不写。`tool_invocations` 直到 Phase 3 才有写入方，`Invoker` 也不回传每次调用的结算信息；现在写只会得到无法与工具调用对上的行。
+
+**`interrupted` 的计量**：`runs_total{status="interrupted"}` 在 reaper 里按批累加，不走 `finish`——被 reaper 关闭的 run 在本进程没有执行者。迁移成功只会发生在一个副本上，所以不会重复计数。
+
+**队列 gauge 的采样点**（偏离 §8 的「claim 循环每轮」）：`queue_depth` 与 `queue_oldest_seconds` 由独立 ticker 按 `worker.poll_interval_ms` 直接读 store 的 `CountQueued` / `OldestQueued`。claim 只在 worker 空闲时跑，而空闲意味着队列为空——按 claim 埋点会让这两个读数在最需要它们的时候（worker 全忙）停更。
+
+**store 错误的埋点**：`store.Observe` 装饰器在 `runmgr.New` 里包一层，`op` 取方法名（`claim`、`finish_run`…），有界；同一份 store 契约在装饰器后面再跑一遍，证明它对调用方透明。
+
+**保留期**：`Sweep(ctx, before)` 只处理 `finished_at < before` 的终态 run，每批 500 行、批内一个事务（`FOR UPDATE SKIP LOCKED`）：删 `run_events`、清 `question` / `answer`、写 `swept_at`（迁移 `0004_run_swept.sql`）。run 头与 `usage_ledger` 保留；`tool_invocations` 本阶段是空表，`Sweep` 不碰它（外键已是 `ON DELETE CASCADE`）。`retention.days` 必须 ≥ 1：0 会让清理在 run 结束的瞬间生效。被清理的 run：`GET /v1/runs/{id}` 返回 `410 RUN_EXPIRED`，列表仍返回 run 头（正文为空），SSE 回放为空流。
+
+**测试**：store 契约（memory + Postgres 各跑一遍）覆盖结算行、被拒的第二次终态不重复记账、保留期清正文留账本；`internal/metrics` 断言 exposition 文本与标签；`/readyz` 在 store 故障时 503。
