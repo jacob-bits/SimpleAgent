@@ -90,7 +90,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
-| F1 | 外部依赖受控 | ✅ | 唯一模块依赖 chi v5.5.0（零传递依赖、MIT）；不再零依赖 |
+| F1 | 外部依赖受控 | ✅ | 5 个直接模块依赖（chi / viper / mapstructure / pgx / Prometheus SDK），全部走清单门禁；版本见 [stack.md](stack.md) §10 |
 | F2 | 依赖政策与清单 | ✅ | [dependency_policy.md](../dependency_policy.md) + ADR-0005，先登记后引入 |
 | F3 | 清单门禁自动化 | ✅ | Test job 的 Dependency manifest check：非主模块未在 §4 登记即失败 |
 | F4 | govulncheck | ✅ | v1.10.0 进 CI，跑在最新稳定 Go 上；抬到 1.26 的触发点就是它在 1.25 上报的可达漏洞 |
@@ -104,7 +104,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | G1 | README | ✅ | 快速开始、配置、flag、退出码、限制齐全 |
 | G2 | 总体设计 | ✅ | [DESIGN.md](../../DESIGN.md)，含目标与非目标、扩展点 |
 | G3 | 模块文档 | ✅ | parser / llm_adapter / tool_definition / read_file / agent_loop / cli / mcp |
-| G4 | ADR | ✅ | 5 篇，覆盖协议、安全边界、密钥、文档边界、依赖政策 |
+| G4 | ADR | ✅ | 7 篇，覆盖协议、安全边界、密钥、文档边界、依赖政策、Go 版本窗口、配置栈 |
 | G5 | GLOSSARY | ✅ | 术语单一事实源 |
 | G6 | CONTRIBUTING | ✅ | 分支、提交、门禁、PR、评审 |
 | G7 | PR 模板 | ✅ | 动机、方案、影响面、验证、自查 |
@@ -118,11 +118,11 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 
 ### P2：随 Phase 2/3
 
-1. goleak、benchmark、nightly fuzz、集成测试分层、`-timeout` 显式化、.editorconfig、SECURITY.md。
+1. goleak、benchmark、nightly fuzz、`-timeout` 显式化、.editorconfig、SECURITY.md。集成测试分层已在 Phase 2 落地：`//go:build integration` + `TEST_DATABASE_URL`，`make test-integration`。
 
 ### 当前不建议补
 
-Docker、OpenTelemetry、集成测试框架：服务形态刚成形、模块依赖只有一个，现在加仍属过度建设；Phase 2 再按 [stack.md](stack.md) 的选型评估。
+Docker、OpenTelemetry：服务形态刚成形，现在加仍属过度建设；Phase 2 再按 [stack.md](stack.md) 的选型评估。集成测试框架已随 Postgres store 落地（见 P2）。
 
 ## 4. 复现与检查环境
 
