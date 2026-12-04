@@ -225,7 +225,7 @@ retention:
 4. 结算账本 + `/metrics` + 保留期 sweeper + `/readyz` 探活。
 5. 文档收口：stack / readiness 更新、phase2 从设计稿转已实施。
 
-第 0–2 步已落地；第 3–5 步未开始。
+第 0–2 步已落地；第 3 步拆成两个 PR（见 §15.5），4–5 未开始。
 
 ## 14. 已决事项（2026-12-04）
 
@@ -240,3 +240,69 @@ retention:
 | 7 | 配置栈 | YAML + viper `v1.21.0`，见 [ADR-0007](../adr/0007-config-yaml-viper.md) |
 
 未决项：无。
+
+## 15. 第 3 步实现细节：租约、恢复与幂等
+
+> 本节是第 3 步的落地口径，2026-12-04 评审后定稿。§4–§7 的目标态不变；两者冲突时以本节为准。
+
+### 15.1 准入计数：进程内精确计数，不用 advisory lock
+
+单实例是当前明确的范围（[stack.md](stack.md) §1 决策 4），DB 锁在这个前提下是纯开销，而且全局上限的锁会把所有租户的入队串起来。
+
+- **启动对账**：`SELECT count(*) FROM runs WHERE status='queued'` 初始化计数器；进程崩溃后重启以库为准。
+- **Start**：CAS `queued+1 ≤ queue_size` 通过才插库；插入失败回退计数。
+- **Claim 成功**：计数 -1。
+- **取消「queued 且未 claim」**：计数 -1。
+- **崩溃**：不需要补偿，靠启动对账。
+
+计数器放在 `runmgr` 的准入层；`store` 为此提供两个方法：`CountQueued` 与 `CancelQueued`（后者返回自己是否真的关掉了一行 queued，计数才准确）。
+
+多副本（未来）再换成计数行 `UPDATE … WHERE n < limit`；advisory lock 是最后手段。
+
+### 15.2 幂等
+
+同一个 `Idempotency-Key` + 同样请求体 → 同一个 run，**无论它处于什么状态**；不同请求体 → `422 IDEMPOTENCY_CONFLICT`。要重试就换一个新 key。
+
+响应状态码按命中的 run 区分：
+
+| 命中的 run 状态 | 响应 |
+|---|---|
+| `queued` / `running` | `202` + 当前对象（与首次创建一致） |
+| 终态（succeeded / failed / canceled / interrupted） | `200` + 当前对象——已经结束的 run 再回 202 会让客户端误以为还在排队 |
+| 请求体 hash 不同 | `422` `IDEMPOTENCY_CONFLICT` |
+
+重放响应带 `Idempotent-Replayed: true` 头，客户端据此区分「刚创建」与「复用」。键按租户隔离。
+
+### 15.3 `interrupted` 是独立的终态
+
+它表示基础设施故障（进程崩溃、心跳过期），不是业务失败；客户端可以据此换新 key 自动重试，而 `failed` 混着 `LLM_ERROR` / `TIMEOUT` / `CONTEXT_BUDGET` / `INVALID_RESPONSE` 等不同原因。
+
+要同步三处，缺一处监控就看不出崩溃率：
+
+1. API 状态映射：`status=interrupted`（不归入 `failed`）；
+2. 终态事件：`run.finished` 的 `stop_reason=interrupted`；
+3. 指标：`simpleagent_runs_total{status="interrupted"}`（第 4 步落地）。
+
+### 15.4 Cancel 的边界
+
+本步**不加** `cancel_requested` 列：单实例下取消就是内存里的 `cancel()` 或对 queued 行的一次条件更新，没有「取消信号需要持久化」的场景；多副本时在实现里加列、worker 抢占后检查，调用方不用改。
+
+但要把「queued 且尚未 claim」这条边写死，别留到加列时才发现状态机缺一条边：
+
+- 条件更新 `WHERE status='queued'`：命中 → 终态 `canceled`、计数 -1、返回成功；
+- 与 Claim 竞争时输的一方走 running 路径：本地有记录就 `cancel()`，没有就返回 `ErrNotCancelable`。
+
+### 15.5 实现拆分（两个 PR）
+
+| PR | 内容 | 独立可合并 |
+|---|---|---|
+| 3.1 | `Claim` + `Heartbeat` + 准入计数（`CountQueued` / `CancelQueued`）+ 移除内存队列 + 读路径切 store | 是。已知窗口：不发生 reaper，崩溃留下的 `running` 行要等 3.2 |
+| 3.2 | reaper + `interrupted`（§15.3 三处）+ 幂等键（store + API） | 是 |
+
+3.1 上线后尽快接 3.2；中间的 `running` 僵尸行是已知状态，文档写清。
+
+### 15.6 测试补充
+
+契约测试（memory 与 postgres 各跑一遍）新增：`CountQueued` 对账、`CancelQueued` 的竞争语义、`Claim` 顺序与 `SKIP LOCKED`、`Heartbeat` 只更新持有者、`Reap` 只动过期行并写终态事件、幂等的同 hash / 不同 hash / 并发同 key、队列满。
+
+端到端：`kill -9` 后重启 → reaper 标 `interrupted`；同一 key 并发提交只产生一个 run；从 `Last-Event-ID` 续传能拿到断线期间的事件。
