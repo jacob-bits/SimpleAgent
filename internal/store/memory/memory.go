@@ -208,6 +208,24 @@ func (s *Store) CountQueued(context.Context) (int, error) {
 	return queued, nil
 }
 
+// OldestQueued implements store.Store.
+func (s *Store) OldestQueued(context.Context) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var oldest time.Time
+	found := false
+	for _, rec := range s.runs {
+		if rec.State != run.StateQueued {
+			continue
+		}
+		if !found || rec.CreatedAt.Before(oldest) {
+			oldest = rec.CreatedAt
+			found = true
+		}
+	}
+	return oldest, found, nil
+}
+
 // CancelQueued implements store.Store. It reports whether this call closed a
 // queued run, which is what keeps the admission counter exact.
 func (s *Store) CancelQueued(_ context.Context, tenantID, id string) (bool, error) {

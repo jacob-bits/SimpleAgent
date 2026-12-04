@@ -202,6 +202,34 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("oldest queued tracks the queue head", func(t *testing.T) {
+		st := newStore(t)
+		if _, ok, err := st.OldestQueued(ctx); err != nil || ok {
+			t.Fatalf("OldestQueued() on an empty queue = %v, %v; want false", ok, err)
+		}
+		mustCreateAt(t, st, "run-1", "acme", baseTime.Add(time.Second))
+		mustCreateAt(t, st, "run-2", "acme", baseTime)
+		at, ok, err := st.OldestQueued(ctx)
+		if err != nil || !ok {
+			t.Fatalf("OldestQueued() = %v, %v; want the queue head", ok, err)
+		}
+		if !at.Equal(baseTime) {
+			t.Fatalf("OldestQueued() = %v, want %v", at, baseTime)
+		}
+		if _, _, err := st.Claim(ctx, "worker-1"); err != nil {
+			t.Fatalf("Claim: %v", err)
+		}
+		if at, _, err := st.OldestQueued(ctx); err != nil || !at.Equal(baseTime.Add(time.Second)) {
+			t.Fatalf("OldestQueued() after claim = %v, %v; want run-1", at, err)
+		}
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		if _, ok, err := st.OldestQueued(ctx); err != nil || ok {
+			t.Fatalf("OldestQueued() on a drained queue = %v, %v; want false", ok, err)
+		}
+	})
+
 	t.Run("cancel queued reports the transition", func(t *testing.T) {
 		st := newStore(t)
 		mustCreate(t, st, "run-1", "acme")

@@ -440,6 +440,20 @@ func (s *Store) CountQueued(ctx context.Context) (int, error) {
 	return queued, nil
 }
 
+// OldestQueued implements store.Store.
+func (s *Store) OldestQueued(ctx context.Context) (time.Time, bool, error) {
+	var at time.Time
+	err := s.pool.QueryRow(ctx,
+		"SELECT created_at FROM runs WHERE status = 'queued' ORDER BY created_at LIMIT 1").Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("postgres: oldest queued: %w", err)
+	}
+	return at, true, nil
+}
+
 // CancelQueued implements store.Store. The bool reports whether this call made
 // the transition, so admission accounting stays exact.
 func (s *Store) CancelQueued(ctx context.Context, tenantID, id string) (bool, error) {

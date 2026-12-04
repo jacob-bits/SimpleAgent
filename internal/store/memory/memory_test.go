@@ -15,6 +15,19 @@ func TestStoreContract(t *testing.T) {
 	})
 }
 
+// TestStoreContractBehindObserver runs the same contract through the metrics
+// wrapper: the decorator must be invisible, or the counters would be measuring
+// a different store than the one serving requests.
+func TestStoreContractBehindObserver(t *testing.T) {
+	storetest.Run(t, func(t *testing.T) store.Store {
+		return store.Observe(memory.New(), &countingReporter{})
+	})
+}
+
+type countingReporter struct{ calls int }
+
+func (c *countingReporter) StoreError(string) { c.calls++ }
+
 func TestAppendEventUsesTheInjectedClock(t *testing.T) {
 	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	st := memory.NewWithClock(func() time.Time { return at })

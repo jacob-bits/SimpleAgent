@@ -52,7 +52,7 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 有四个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）与 pgx（Postgres 驱动）。
+当前 `go.mod` 有五个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）、pgx（Postgres 驱动）与 Prometheus SDK（`/metrics`）。
 
 | 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
 | --- | --- | --- | --- |
@@ -60,6 +60,9 @@
 | `github.com/spf13/viper` | `adopted`（2026-12-04 引入，配置栈迁移，见 [ADR-0007](adr/0007-config-yaml-viper.md)） | YAML/JSON 读取、格式识别、默认值与文件合并、严格解码 | 只引 `gopkg.in/yaml.v3` 自写合并（首选回退）；koanf（生态较小）；继续用 stdlib JSON（无注释、每加一段手写解码） |
 | `github.com/go-viper/mapstructure/v2` | `adopted`（viper 的解码器；直接引用它的 `DecoderConfig` 才能关闭弱类型输入） | 结构体解码与未知键检查 | 不直接引用、改用 viper 默认的弱类型输入（`"4"` 会被静默接收） |
 | `github.com/jackc/pgx/v5` | `adopted`（2026-12-04 引入，Postgres store 的驱动） | 连接池、参数化查询、事务与行锁、`jsonb` 读写 | `lib/pq`（零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch）；`database/sql` + 手写连接池与重试（重复造轮子） |
+| `github.com/prometheus/client_golang` | `adopted`（2026-12-04 引入，Phase 2 第 4 步的 `/metrics`） | 指标注册表、一致性检查、Prometheus 文本格式与 `promhttp` 导出 | 手写 exposition 文本（`# HELP`/`# TYPE`、直方图分桶、转义与浮点格式都要自己维护，错了只在 scrape 时才暴露）；OpenTelemetry metrics（Phase 3 才引入，现阶段依赖树重得多） |
+
+Prometheus SDK 的提案细节：依赖树为 `beorn7/perks`、`cespare/xxhash/v2`、`prometheus/client_model`、`prometheus/common`、`prometheus/procfs`、`google.golang.org/protobuf`、`golang.org/x/sys`，许可全是 MIT / Apache-2.0 / BSD 类；纯 Go、无 cgo，`make cross` 与三个平台照常。状态直接记 `adopted` 而非先 `proposed`：候选在 2026-12-03 的[选型清单](backend/stack.md)决策 2 已确认，第 4 步设计评审再次确认；本行按 §3.1 补齐了提案内容，落地与 `go.mod` 在同一个 PR。
 
 状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
@@ -81,7 +84,7 @@
 
 ### 4.3 已决策方向（提案待登记）
 
-Postgres（单库，驱动待定）、Prometheus SDK、OpenTelemetry、OIDC（Phase 2）已由 2026-12-03 的[选型清单](backend/stack.md)决策采用，但**尚未登记为提案**。具体模块、版本、许可、依赖树与构建影响在各自提案中补齐；登记并经维护者确认前，不写 `go.mod`、不进代码。
+Postgres（pgx）与 Prometheus SDK 已按 §4.1 登记并落地。OpenTelemetry、OIDC（Phase 2）已由 2026-12-03 的[选型清单](backend/stack.md)决策采用，但**尚未登记为提案**。具体模块、版本、许可、依赖树与构建影响在各自提案中补齐；登记并经维护者确认前，不写 `go.mod`、不进代码。
 
 ## 5. 验证
 

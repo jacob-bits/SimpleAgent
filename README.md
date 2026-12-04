@@ -124,6 +124,16 @@ curl -sS -N -H "Authorization: Bearer secret" http://127.0.0.1:8080/v1/runs/<id>
 
 dev-local 模式下去掉 `Authorization` 头即可。端点、字段与错误码以 [internal/api](internal/api/) 为准；设计见 [docs/backend/phase1.md](docs/backend/phase1.md)。退出码：`0` 干净退出、`1` 服务或停机失败、`2` flag/配置/启动失败。
 
+三个不走 `/v1` 的端点：
+
+| 端点 | 用途 |
+|---|---|
+| `GET /healthz` | 进程活着就返回 200，含当前认证模式 |
+| `GET /readyz` | 500ms 内探不通 store 返回 503；停机排空期间返回 503 |
+| `GET /metrics` | Prometheus 文本格式，与主 mux 同端口、**不鉴权** |
+
+`/metrics` 由 `server.metrics_enabled` 控制（默认开；关闭时同时停止采集）。指标标签只有有界值（路由模式、状态码、关闭的枚举），不含租户或 run id。因为不鉴权，对外部署时把监听地址绑在回环或内网，不要把端口直接暴露到公网。
+
 ## 退出码
 
 | 码 | 含义 |

@@ -27,6 +27,7 @@ import (
 	"simpleagent/internal/api"
 	"simpleagent/internal/app"
 	"simpleagent/internal/config"
+	"simpleagent/internal/metrics"
 	"simpleagent/internal/obs"
 	"simpleagent/internal/runmgr"
 	"simpleagent/internal/store"
@@ -114,6 +115,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	defer func() { _ = runStore.Close(context.Background()) }()
 
+	// A disabled /metrics also disables collection: counting into a registry
+	// nobody can scrape is pure overhead.
+	var metricsRecorder *metrics.Metrics
+	if cfg.Server.MetricsEnabled {
+		metricsRecorder = metrics.New()
+	}
+
 	manager, err := runmgr.New(runmgr.Config{
 		MaxConcurrent: cfg.Server.MaxConcurrentRuns,
 		QueueSize:     cfg.Server.QueueSize,
@@ -124,13 +132,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		Heartbeat:     time.Duration(cfg.Worker.HeartbeatSeconds) * time.Second,
 		QueueTTL:      time.Duration(cfg.Worker.QueueTTLSeconds) * time.Second,
 		StaleAfter:    time.Duration(cfg.Worker.StaleAfterSeconds) * time.Second,
+		Metrics:       metricsRecorder,
 	}, runner, runStore)
 	if err != nil {
 		printError(stderr, err)
 		return exitUse
 	}
 
-	apiServer, err := api.New(api.Deps{Manager: manager, Auth: auth, Logger: logger})
+	apiServer, err := api.New(api.Deps{
+		Manager: manager,
+		Auth:    auth,
+		Logger:  logger,
+		Metrics: metricsRecorder,
+	})
 	if err != nil {
 		_ = manager.Close(context.Background())
 		printError(stderr, err)

@@ -83,6 +83,7 @@ type ServerConfig struct {
 	RunTimeoutSeconds int                     `json:"run_timeout_seconds" mapstructure:"run_timeout_seconds"`
 	ShutdownSeconds   int                     `json:"shutdown_seconds" mapstructure:"shutdown_seconds"`
 	APIKeysEnv        string                  `json:"api_keys_env" mapstructure:"api_keys_env"`
+	MetricsEnabled    bool                    `json:"metrics_enabled" mapstructure:"metrics_enabled"`
 	Tenants           map[string]TenantConfig `json:"tenants" mapstructure:"tenants"`
 }
 
@@ -161,6 +162,7 @@ func Default() *Config {
 			RunTimeoutSeconds: 120,
 			ShutdownSeconds:   15,
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
+			MetricsEnabled:    true,
 		},
 		Worker: WorkerConfig{
 			PollIntervalMS:    500,

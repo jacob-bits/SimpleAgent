@@ -14,6 +14,7 @@ import (
 
 	"simpleagent/internal/agent"
 	"simpleagent/internal/llm"
+	"simpleagent/internal/metrics"
 	"simpleagent/internal/run"
 	"simpleagent/internal/store"
 )
@@ -97,6 +98,9 @@ type Config struct {
 	StaleAfter time.Duration
 	// ReapInterval is how often the reaper runs. Default Heartbeat.
 	ReapInterval time.Duration
+	// Metrics receives the run, queue and store signals. Nil disables
+	// instrumentation and the queue sampler.
+	Metrics *metrics.Metrics
 }
 
 type record struct {
@@ -112,6 +116,7 @@ type Manager struct {
 	cfg        Config
 	runner     Runner
 	store      store.Store
+	metrics    *metrics.Metrics
 	logger     *slog.Logger
 	now        func() time.Time
 	baseCtx    context.Context
@@ -177,6 +182,9 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	// Every store failure is one bounded counter increment; the wrapper keeps
+	// the reporting in one place instead of at each call site.
+	st = store.Observe(st, cfg.Metrics)
 	// Reconcile the admission counter with the rows a previous process left
 	// behind; from here on the counter is the source of truth for this process.
 	queued, err := st.CountQueued(ctx)
@@ -193,6 +201,7 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 		cfg:        cfg,
 		runner:     runner,
 		store:      st,
+		metrics:    cfg.Metrics,
 		logger:     logger,
 		now:        cfg.Now,
 		baseCtx:    ctx,
@@ -209,6 +218,11 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 	}
 	go m.heartbeatLoop()
 	go m.reaperLoop()
+	if cfg.Metrics != nil {
+		m.wg.Add(1)
+		go m.statsLoop()
+		m.metrics.QueueDepth(queued)
+	}
 	logger.Info("runmgr: ready", "worker_id", workerID, "queued", queued)
 	return m, nil
 }
@@ -227,12 +241,15 @@ func (m *Manager) StartKeyed(ctx context.Context, req Request, key, hash string)
 		return nil, false, ErrClosed
 	}
 	if strings.TrimSpace(req.Question) == "" {
+		m.metrics.AdmissionRejected("empty_question")
 		return nil, false, ErrEmptyQuestion
 	}
 	if _, ok := m.cfg.Tenants[req.TenantID]; !ok {
+		m.metrics.AdmissionRejected("unknown_tenant")
 		return nil, false, ErrUnknownTenant
 	}
 	if err := m.reserve(); err != nil {
+		m.metrics.AdmissionRejected(rejectionReason(err))
 		return nil, false, err
 	}
 
@@ -286,6 +303,18 @@ func (m *Manager) StartKeyed(ctx context.Context, req Request, key, hash string)
 	m.mu.Unlock()
 	m.notify()
 	return rec.snapshot(), false, nil
+}
+
+// rejectionReason maps an admission error to the bounded metric label.
+func rejectionReason(err error) string {
+	switch {
+	case errors.Is(err, ErrQueueFull):
+		return "queue_full"
+	case errors.Is(err, ErrClosed):
+		return "closed"
+	default:
+		return "other"
+	}
 }
 
 // reserve takes one admission slot or reports why it cannot.
@@ -707,6 +736,52 @@ func (m *Manager) heartbeatLoop() {
 	}
 }
 
+// statsLoop samples the store queue so the depth and age gauges stay current
+// even while every worker is busy: the claim loop only runs when a worker is
+// free, which is exactly when the queue is empty.
+func (m *Manager) statsLoop() {
+	defer m.wg.Done()
+	ticker := time.NewTicker(m.cfg.PollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stop:
+			return
+		case <-ticker.C:
+			m.sampleQueue()
+		}
+	}
+}
+
+func (m *Manager) sampleQueue() {
+	ctx := context.WithoutCancel(m.baseCtx)
+	depth, err := m.store.CountQueued(ctx)
+	if err != nil {
+		m.logger.Warn("runmgr: count queued", "error", err)
+		return
+	}
+	m.metrics.QueueDepth(depth)
+	oldest, ok, err := m.store.OldestQueued(ctx)
+	if err != nil {
+		m.logger.Warn("runmgr: oldest queued", "error", err)
+		return
+	}
+	if !ok {
+		m.metrics.QueueOldest(0)
+		return
+	}
+	m.metrics.QueueOldest(m.now().Sub(oldest))
+}
+
+// Ready reports whether the manager can reach its store. /readyz turns a dead
+// database into a failed probe instead of a failed request.
+func (m *Manager) Ready(ctx context.Context) error {
+	if m == nil {
+		return ErrClosed
+	}
+	return m.store.Ping(ctx)
+}
+
 // reaperLoop closes runs whose worker stopped heartbeating.
 func (m *Manager) reaperLoop() {
 	defer m.wg.Done()
@@ -723,6 +798,7 @@ func (m *Manager) reaperLoop() {
 				continue
 			}
 			if reaped > 0 {
+				m.metrics.RunsInterrupted(reaped)
 				m.logger.Warn("runmgr: interrupted runs", "count", reaped)
 			}
 		}
@@ -754,6 +830,8 @@ func (m *Manager) execute(rec *record) {
 		rec.mu.Unlock()
 		return
 	}
+	m.metrics.Inflight(1)
+	defer m.metrics.Inflight(-1)
 	if rec.StartedAt.IsZero() {
 		rec.StartedAt = m.now()
 	}
@@ -816,6 +894,11 @@ func (m *Manager) finish(rec *record, res agent.Result, err error) {
 			}
 		}
 		m.logger.Error("runmgr: finish run", "run_id", rec.ID, "error", serr)
+	} else {
+		// Only the transition that actually landed is a finished run; a
+		// rejected one was already counted by whoever closed it first.
+		m.metrics.RunFinished(string(rec.State), rec.FinishedAt.Sub(rec.StartedAt), rec.Result.Steps)
+		m.metrics.Tokens(res.Usage.PromptTokens, res.Usage.CompletionTokens)
 	}
 	m.closeSubsLocked(rec)
 }

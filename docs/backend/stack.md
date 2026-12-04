@@ -131,10 +131,11 @@ go list -m all                       # 期望只输出 simpleagent
 | `github.com/spf13/viper` | `v1.21.0` | 模块 | 配置文件读取、格式识别与层级合并（决策 8） | 已生效 |
 | `github.com/go-viper/mapstructure/v2` | `v2.4.0` | 模块（viper 解码器） | 结构体解码与未知键检查；关闭弱类型输入 | 已生效 |
 | `github.com/jackc/pgx/v5` | `v5.13.0` | 模块 | Postgres 驱动、连接池、事务（`store/postgres`） | 已生效 |
+| `github.com/prometheus/client_golang` | `v1.25.0` | 模块 | 指标注册表与 Prometheus 文本导出（`internal/metrics`、`/metrics`） | 已生效 |
 | `golang.org/x/vuln/cmd/govulncheck` | `v1.10.0` | CI 工具 | 依赖与标准库漏洞扫描 | 已生效 |
 | `golangci-lint` | `v2.15.0` | 开发/CI 工具 | 静态检查 | 已生效 |
 | `actions/checkout` | `v7` | CI Action | 检出代码 | 已生效 |
 | `actions/setup-go` | `v7` | CI Action | 安装 Go（版本读 `go.mod`） | 已生效 |
 | `golangci/golangci-lint-action` | `v9` | CI Action | 运行 golangci-lint | 已生效 |
 
-当前 `go.mod` 的直接依赖是 chi、viper 与 mapstructure；pgx 落地时同一 PR 更新本表。CI 会核对 `go.mod` 里每个模块都能在 [dependency_policy.md](../dependency_policy.md) §4 找到登记。
+当前 `go.mod` 的直接依赖是 chi、viper、mapstructure、pgx 与 Prometheus SDK。CI 会核对 `go.mod` 里每个模块都能在 [dependency_policy.md](../dependency_policy.md) §4 找到登记。

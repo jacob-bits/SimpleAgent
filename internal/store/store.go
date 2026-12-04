@@ -174,6 +174,9 @@ type Store interface {
 	Reap(ctx context.Context, staleAfter time.Duration) (int, error)
 	// CountQueued reports how many runs are waiting, for admission control.
 	CountQueued(ctx context.Context) (int, error)
+	// OldestQueued reports when the oldest waiting run was created. The bool
+	// is false when the queue is empty.
+	OldestQueued(ctx context.Context) (time.Time, bool, error)
 	// CancelQueued moves a still-queued run to canceled. The bool reports
 	// whether this call made the transition, so admission accounting stays
 	// exact when a worker claims the run concurrently.

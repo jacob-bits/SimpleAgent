@@ -62,6 +62,7 @@ func TestDefault(t *testing.T) {
 			RunTimeoutSeconds: 120,
 			ShutdownSeconds:   15,
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
+			MetricsEnabled:    true,
 		},
 		Worker: config.WorkerConfig{
 			PollIntervalMS:    500,
