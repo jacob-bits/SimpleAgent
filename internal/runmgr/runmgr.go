@@ -215,23 +215,31 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 
 // Start validates and creates one run, then wakes an idle worker to claim it.
 func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
+	rec, _, err := m.StartKeyed(ctx, req, "", "")
+	return rec, err
+}
+
+// StartKeyed is Start with an idempotency key. Repeated requests with the same
+// key and hash return the original run and replayed=true; a different hash
+// returns store.ErrIdempotencyConflict.
+func (m *Manager) StartKeyed(ctx context.Context, req Request, key, hash string) (*Record, bool, error) {
 	if m == nil {
-		return nil, ErrClosed
+		return nil, false, ErrClosed
 	}
 	if strings.TrimSpace(req.Question) == "" {
-		return nil, ErrEmptyQuestion
+		return nil, false, ErrEmptyQuestion
 	}
 	if _, ok := m.cfg.Tenants[req.TenantID]; !ok {
-		return nil, ErrUnknownTenant
+		return nil, false, ErrUnknownTenant
 	}
 	if err := m.reserve(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	id, err := run.NewID()
 	if err != nil {
 		m.release()
-		return nil, err
+		return nil, false, err
 	}
 	now := m.now()
 	rec := &record{
@@ -245,16 +253,24 @@ func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
 		},
 		subs: make(map[chan Event]struct{}),
 	}
-	if _, err := m.store.CreateRun(ctx, store.NewRun{
-		ID:        rec.ID,
-		TenantID:  rec.TenantID,
-		Principal: rec.Principal,
-		Question:  rec.Question,
-		CreatedAt: rec.CreatedAt,
-		Deadline:  now.Add(m.cfg.QueueTTL),
-	}); err != nil {
+	created, replayed, err := m.store.CreateRun(ctx, store.NewRun{
+		ID:             rec.ID,
+		TenantID:       rec.TenantID,
+		Principal:      rec.Principal,
+		Question:       rec.Question,
+		CreatedAt:      rec.CreatedAt,
+		Deadline:       now.Add(m.cfg.QueueTTL),
+		IdempotencyKey: key,
+		RequestHash:    hash,
+	})
+	if err != nil {
 		m.release()
-		return nil, err
+		return nil, false, err
+	}
+	if replayed {
+		// The original run already occupies (or occupied) an admission slot.
+		m.release()
+		return recordFromStore(created), true, nil
 	}
 
 	m.mu.Lock()
@@ -264,12 +280,12 @@ func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
 		if _, cerr := m.store.CancelQueued(context.WithoutCancel(ctx), req.TenantID, rec.ID); cerr != nil {
 			m.logger.Error("runmgr: close rejected run", "run_id", rec.ID, "error", cerr)
 		}
-		return nil, ErrClosed
+		return nil, false, ErrClosed
 	}
 	m.runs[id] = rec
 	m.mu.Unlock()
 	m.notify()
-	return rec.snapshot(), nil
+	return rec.snapshot(), false, nil
 }
 
 // reserve takes one admission slot or reports why it cannot.

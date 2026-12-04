@@ -53,7 +53,7 @@ func Run(t *testing.T, newStore Factory) {
 	t.Run("duplicate id is a conflict", func(t *testing.T) {
 		st := newStore(t)
 		mustCreate(t, st, "run-1", "acme")
-		if _, err := st.CreateRun(ctx, store.NewRun{ID: "run-1", TenantID: "acme", Question: "q"}); !errors.Is(err, store.ErrConflict) {
+		if _, _, err := st.CreateRun(ctx, store.NewRun{ID: "run-1", TenantID: "acme", Question: "q"}); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("duplicate CreateRun = %v, want ErrConflict", err)
 		}
 	})
@@ -214,6 +214,38 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("idempotency returns the original run", func(t *testing.T) {
+		st := newStore(t)
+		in := store.NewRun{
+			ID:             "run-1",
+			TenantID:       "acme",
+			Question:       "q",
+			CreatedAt:      baseTime,
+			Deadline:       baseTime.Add(time.Minute),
+			IdempotencyKey: "key-1",
+			RequestHash:    "hash-1",
+		}
+		first, replayed, err := st.CreateRun(ctx, in)
+		if err != nil || replayed {
+			t.Fatalf("first CreateRun = %v, %v; want a fresh run", replayed, err)
+		}
+		if first.ID != "run-1" {
+			t.Fatalf("first id = %q", first.ID)
+		}
+		in.ID = "run-2"
+		again, replayed, err := st.CreateRun(ctx, in)
+		if err != nil || !replayed {
+			t.Fatalf("replayed CreateRun = %v, %v; want replayed", replayed, err)
+		}
+		if again.ID != "run-1" {
+			t.Fatalf("replayed id = %q, want the original", again.ID)
+		}
+		in.RequestHash = "hash-2"
+		if _, _, err := st.CreateRun(ctx, in); !errors.Is(err, store.ErrIdempotencyConflict) {
+			t.Fatalf("conflicting CreateRun = %v, want ErrIdempotencyConflict", err)
+		}
+	})
+
 	t.Run("list pages newest first", func(t *testing.T) {
 		st := newStore(t)
 		for i, id := range []string{"run-1", "run-2", "run-3"} {
@@ -349,7 +381,7 @@ func Run(t *testing.T, newStore Factory) {
 			Question:  "q",
 			Principal: run.Principal{TenantID: "acme", Scopes: []string{"read"}},
 		}
-		if _, err := st.CreateRun(ctx, in); err != nil {
+		if _, _, err := st.CreateRun(ctx, in); err != nil {
 			t.Fatalf("CreateRun: %v", err)
 		}
 		got, err := st.GetRun(ctx, "acme", "run-1")
@@ -383,7 +415,7 @@ func mustCreate(t *testing.T, st store.Store, id, tenant string) store.Run {
 
 func mustCreateAt(t *testing.T, st store.Store, id, tenant string, at time.Time) store.Run {
 	t.Helper()
-	created, err := st.CreateRun(context.Background(), store.NewRun{
+	created, _, err := st.CreateRun(context.Background(), store.NewRun{
 		ID:        id,
 		TenantID:  tenant,
 		Question:  "q",

@@ -20,6 +20,9 @@ var (
 	// ErrConflict is returned when the run is not in the state a transition
 	// expects (for example starting a run that already finished).
 	ErrConflict = errors.New("store: unexpected run state")
+	// ErrIdempotencyConflict is returned when the same key is reused with a
+	// different request.
+	ErrIdempotencyConflict = errors.New("store: idempotency key reused with a different request")
 )
 
 // Failure is the terminal, client-facing failure of a run.
@@ -57,6 +60,10 @@ type NewRun struct {
 	// Deadline bounds how long the run may wait in the queue. Zero means no
 	// deadline.
 	Deadline time.Time
+	// IdempotencyKey and RequestHash deduplicate retries. Empty key means no
+	// deduplication.
+	IdempotencyKey string
+	RequestHash    string
 }
 
 // Outcome is the terminal result written by FinishRun.
@@ -105,8 +112,10 @@ type RecordedEvent struct {
 // implementation owns its transaction boundaries, so callers cannot commit
 // half a transition.
 type Store interface {
-	// CreateRun persists a queued run.
-	CreateRun(ctx context.Context, in NewRun) (Run, error)
+	// CreateRun persists a queued run. The bool reports that an existing run
+	// was returned for a repeated idempotency key; the same key with a
+	// different request returns ErrIdempotencyConflict.
+	CreateRun(ctx context.Context, in NewRun) (Run, bool, error)
 	// GetRun returns one run, scoped to its tenant.
 	GetRun(ctx context.Context, tenantID, id string) (Run, error)
 	// ListRuns returns one page of runs for a tenant, newest first, plus the

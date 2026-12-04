@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -303,5 +304,73 @@ func TestListRuns(t *testing.T) {
 	}
 	if len(list.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(list.Items))
+	}
+}
+
+func TestIdempotentCreate(t *testing.T) {
+	block := make(chan struct{})
+	runner := &scriptedRunner{block: block, started: make(chan struct{}, 1)}
+	ts, _ := newServer(t, runner, fakeAuth{principal: run.Principal{TenantID: "acme"}})
+	defer close(block)
+
+	post := func(body string) (int, http.Header, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/runs", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "key-1")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("do: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return resp.StatusCode, resp.Header, data
+	}
+
+	status, _, firstBody := post(`{"input":"q"}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("first create = %d, body = %s", status, firstBody)
+	}
+	status, header, secondBody := post(`{"input":"q"}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("replayed create = %d, body = %s", status, secondBody)
+	}
+	if header.Get("Idempotent-Replayed") != "true" {
+		t.Fatal("replayed create is missing Idempotent-Replayed")
+	}
+	var first, second struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(firstBody, &first); err != nil {
+		t.Fatalf("decode first: %v", err)
+	}
+	if err := json.Unmarshal(secondBody, &second); err != nil {
+		t.Fatalf("decode second: %v", err)
+	}
+	if first.ID != second.ID {
+		t.Fatalf("ids differ: %q vs %q", first.ID, second.ID)
+	}
+	badReq, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/runs", strings.NewReader(`{"input":"q"}`))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	badReq.Header.Set("Idempotency-Key", strings.Repeat("k", 129))
+	badResp, err := ts.Client().Do(badReq)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("long key = %d, want 400", badResp.StatusCode)
+	}
+
+	if status, _, body := post(`{"input":"different"}`); status != http.StatusUnprocessableEntity {
+		t.Fatalf("conflicting create = %d, body = %s", status, body)
 	}
 }

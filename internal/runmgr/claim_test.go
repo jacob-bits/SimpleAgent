@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"simpleagent/internal/agent"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
 	"simpleagent/internal/store"
@@ -18,7 +19,7 @@ import (
 func TestExpiredRunIsClosedWithoutExecuting(t *testing.T) {
 	ctx := context.Background()
 	st := memory.New()
-	if _, err := st.CreateRun(ctx, store.NewRun{
+	if _, _, err := st.CreateRun(ctx, store.NewRun{
 		ID:        "stale",
 		TenantID:  "acme",
 		Question:  "q",
@@ -202,7 +203,7 @@ func (c *cancelRaceStore) CancelQueued(context.Context, string, string) (bool, e
 func TestCancelOfRunWithoutLocalRecord(t *testing.T) {
 	ctx := context.Background()
 	st := &cancelRaceStore{Store: memory.New()}
-	if _, err := st.CreateRun(ctx, store.NewRun{
+	if _, _, err := st.CreateRun(ctx, store.NewRun{
 		ID: "remote", TenantID: "acme", Question: "q", CreatedAt: time.Now(),
 	}); err != nil {
 		t.Fatalf("CreateRun: %v", err)
@@ -222,7 +223,7 @@ type hookStore struct {
 	hook func()
 }
 
-func (h *hookStore) CreateRun(ctx context.Context, in store.NewRun) (store.Run, error) {
+func (h *hookStore) CreateRun(ctx context.Context, in store.NewRun) (store.Run, bool, error) {
 	if h.hook != nil {
 		h.hook()
 	}
@@ -273,7 +274,7 @@ func (a *appendErrorStore) AppendEvent(context.Context, string, store.Event) (in
 func TestExpireSurvivesAppendFailure(t *testing.T) {
 	ctx := context.Background()
 	st := &appendErrorStore{Store: memory.New()}
-	if _, err := st.CreateRun(ctx, store.NewRun{
+	if _, _, err := st.CreateRun(ctx, store.NewRun{
 		ID:        "stale2",
 		TenantID:  "acme",
 		Question:  "q",
@@ -369,4 +370,30 @@ func TestFinishAdoptsTheStoredTerminalState(t *testing.T) {
 	if got.Failure == nil || got.Failure.Code != "INTERRUPTED" {
 		t.Fatalf("failure = %+v, want INTERRUPTED", got.Failure)
 	}
+}
+func TestStartKeyedReplaysTheOriginalRun(t *testing.T) {
+	ctx := context.Background()
+	runner := &scriptedRunner{result: scriptedAnswerResult()}
+	m := newManagerWithStore(t, testConfig(), runner, memory.New())
+	req := runmgr.Request{TenantID: "acme", Question: "q"}
+
+	first, replayed, err := m.StartKeyed(ctx, req, "key-1", "hash-1")
+	if err != nil || replayed {
+		t.Fatalf("first StartKeyed = %v, %v; want a fresh run", replayed, err)
+	}
+	again, replayed, err := m.StartKeyed(ctx, req, "key-1", "hash-1")
+	if err != nil || !replayed {
+		t.Fatalf("replayed StartKeyed = %v, %v; want replayed", replayed, err)
+	}
+	if again.ID != first.ID {
+		t.Fatalf("replayed id = %q, want %q", again.ID, first.ID)
+	}
+	if _, _, err := m.StartKeyed(ctx, req, "key-1", "hash-2"); !errors.Is(err, store.ErrIdempotencyConflict) {
+		t.Fatalf("conflicting StartKeyed = %v, want ErrIdempotencyConflict", err)
+	}
+	waitState(t, m, "acme", first.ID, run.StateSucceeded)
+}
+
+func scriptedAnswerResult() agent.Result {
+	return agent.Result{Answer: "ok", Reason: agent.StopFinalAnswer}
 }

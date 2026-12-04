@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,7 +14,16 @@ import (
 
 	"simpleagent/internal/config"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store"
 )
+
+const maxIdempotencyKeyBytes = 128
+
+// requestHash fingerprints the request the key belongs to.
+func requestHash(tenantID, input string) string {
+	sum := sha256.Sum256([]byte(tenantID + "\x00" + input))
+	return hex.EncodeToString(sum[:])
+}
 
 func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	principal, ok := principalFrom(r.Context())
@@ -48,13 +59,34 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rec, err := s.deps.Manager.Start(r.Context(), runmgr.Request{
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(key) > maxIdempotencyKeyBytes {
+		s.writeError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "Idempotency-Key is too long", false)
+		return
+	}
+	hash := requestHash(principal.TenantID, input)
+
+	rec, replayed, err := s.deps.Manager.StartKeyed(r.Context(), runmgr.Request{
 		TenantID:  principal.TenantID,
 		Principal: principal,
 		Question:  input,
-	})
+	}, key, hash)
 	if err != nil {
+		if errors.Is(err, store.ErrIdempotencyConflict) {
+			s.writeError(w, r, http.StatusUnprocessableEntity, "IDEMPOTENCY_CONFLICT",
+				"the idempotency key was reused with a different request", false)
+			return
+		}
 		s.writeMappedError(w, r, err)
+		return
+	}
+	if replayed {
+		w.Header().Set("Idempotent-Replayed", "true")
+		status := http.StatusAccepted
+		if rec.State.Terminal() {
+			status = http.StatusOK
+		}
+		s.writeJSON(w, status, runToDTO(rec))
 		return
 	}
 	s.writeJSON(w, http.StatusAccepted, runToDTO(rec))

@@ -18,7 +18,7 @@ func TestStoreContract(t *testing.T) {
 func TestAppendEventUsesTheInjectedClock(t *testing.T) {
 	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	st := memory.NewWithClock(func() time.Time { return at })
-	if _, err := st.CreateRun(t.Context(), store.NewRun{ID: "run-1", TenantID: "acme", Question: "q"}); err != nil {
+	if _, _, err := st.CreateRun(t.Context(), store.NewRun{ID: "run-1", TenantID: "acme", Question: "q"}); err != nil {
 		t.Fatalf("CreateRun: %v", err)
 	}
 	if _, err := st.AppendEvent(t.Context(), "run-1", store.Event{Kind: "step"}); err != nil {
