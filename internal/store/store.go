@@ -88,6 +88,33 @@ type Outcome struct {
 	FinishedAt time.Time
 }
 
+// LedgerEntry is one billing row. Phase 2 only settles, so it writes one row
+// per terminal run that used tokens and leaves CostFen at zero until a pricing
+// table exists. Holds and quota are Phase 3.
+type LedgerEntry struct {
+	Kind      string
+	EntryType string
+	Quantity  int64
+	Unit      string
+	CostFen   int64
+	At        time.Time
+}
+
+// Settlement returns the ledger row this outcome settles, if any. Stores
+// persist exactly this row, so billing cannot drift between them.
+func (o Outcome) Settlement() (LedgerEntry, bool) {
+	if o.Usage.Total <= 0 {
+		return LedgerEntry{}, false
+	}
+	return LedgerEntry{
+		Kind:      "llm",
+		EntryType: "settle",
+		Quantity:  int64(o.Usage.Total),
+		Unit:      "token",
+		At:        o.FinishedAt,
+	}, true
+}
+
 // ListQuery selects a page of runs. Cursor is the last run ID of the previous
 // page; an empty cursor starts at the newest run.
 type ListQuery struct {
@@ -159,6 +186,9 @@ type Store interface {
 	AppendEvent(ctx context.Context, id string, ev Event) (int64, error)
 	// Events returns the events of one run with Seq > after, oldest first.
 	Events(ctx context.Context, tenantID, id string, after int64) ([]RecordedEvent, error)
+	// Ledger returns the billing rows of one run, oldest first. It is empty
+	// for a run that settled nothing.
+	Ledger(ctx context.Context, tenantID, id string) ([]LedgerEntry, error)
 
 	// Ping reports whether the store is reachable.
 	Ping(ctx context.Context) error

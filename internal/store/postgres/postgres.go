@@ -333,7 +333,7 @@ func (s *Store) StartRun(ctx context.Context, id string, at time.Time) error {
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	return s.missedOrConfused(ctx, id)
+	return s.missedOrConfused(ctx, s.pool, id)
 }
 
 // Claim implements store.Store. The subquery picks the oldest queued row and
@@ -372,7 +372,7 @@ func (s *Store) Heartbeat(ctx context.Context, id, workerID string) error {
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	return s.missedOrConfused(ctx, id)
+	return s.missedOrConfused(ctx, s.pool, id)
 }
 
 // Reap implements store.Store. Rows are locked before the update so two
@@ -502,7 +502,8 @@ func (s *Store) ListRuns(ctx context.Context, tenantID string, q store.ListQuery
 	return out, next, nil
 }
 
-// FinishRun implements store.Store.
+// FinishRun implements store.Store. The state transition and the settlement
+// row commit together, so a run that finished always billed once.
 func (s *Store) FinishRun(ctx context.Context, id string, out store.Outcome) error {
 	if !out.State.Terminal() {
 		return store.ErrConflict
@@ -515,27 +516,52 @@ func (s *Store) FinishRun(ctx context.Context, id string, out store.Outcome) err
 	if err != nil {
 		return fmt.Errorf("postgres: finish run: usage: %w", err)
 	}
-	tag, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres: finish run: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	var tenantID string
+	err = tx.QueryRow(ctx, `
 		UPDATE runs
 		SET status = $2, answer = $3, stop_reason = $4, steps = $5, duration_ms = $6,
 		    failure_code = $7, failure_message = $8, finished_at = $9, usage_json = $10
-		WHERE id = $1 AND status IN ('queued', 'running')`,
+		WHERE id = $1 AND status IN ('queued', 'running')
+		RETURNING tenant_id`,
 		id, string(out.State), out.Answer, out.StopReason, out.Steps,
-		out.Duration.Milliseconds(), failCode, failMsg, out.FinishedAt, usageJSON)
+		out.Duration.Milliseconds(), failCode, failMsg, out.FinishedAt, usageJSON).Scan(&tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.missedOrConfused(ctx, tx, id)
+	}
 	if err != nil {
 		return fmt.Errorf("postgres: finish run: %w", err)
 	}
-	if tag.RowsAffected() == 1 {
-		return nil
+	if entry, ok := out.Settlement(); ok {
+		_, err = tx.Exec(ctx, `
+			INSERT INTO usage_ledger (tenant_id, run_id, kind, entry_type, quantity, unit, cost_fen, at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			tenantID, id, entry.Kind, entry.EntryType, entry.Quantity, entry.Unit, entry.CostFen, entry.At)
+		if err != nil {
+			return fmt.Errorf("postgres: finish run: settle usage: %w", err)
+		}
 	}
-	return s.missedOrConfused(ctx, id)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("postgres: finish run: commit: %w", err)
+	}
+	return nil
+}
+
+// queryer is the subset of pgxpool.Pool and pgx.Tx missedOrConfused needs.
+type queryer interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // missedOrConfused reports ErrNotFound when the run does not exist and
 // ErrConflict when it does but the transition did not apply.
-func (s *Store) missedOrConfused(ctx context.Context, id string) error {
+func (s *Store) missedOrConfused(ctx context.Context, q queryer, id string) error {
 	var exists int
-	err := s.pool.QueryRow(ctx, "SELECT 1 FROM runs WHERE id = $1", id).Scan(&exists)
+	err := q.QueryRow(ctx, "SELECT 1 FROM runs WHERE id = $1", id).Scan(&exists)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.ErrNotFound
 	}
@@ -620,6 +646,40 @@ func (s *Store) Events(ctx context.Context, tenantID, id string, after int64) ([
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("postgres: events: rows: %w", err)
+	}
+	return out, nil
+}
+
+// Ledger implements store.Store. The ledger has no foreign key, so the run
+// lookup is what scopes billing rows to their tenant.
+func (s *Store) Ledger(ctx context.Context, tenantID, id string) ([]store.LedgerEntry, error) {
+	var exists int
+	err := s.pool.QueryRow(ctx, "SELECT 1 FROM runs WHERE id = $1 AND tenant_id = $2", id, tenantID).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: ledger: look up run: %w", err)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT kind, entry_type, quantity, unit, cost_fen, at
+		FROM usage_ledger WHERE run_id = $1 AND tenant_id = $2 ORDER BY id`, id, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: ledger: query: %w", err)
+	}
+	defer rows.Close()
+
+	var out []store.LedgerEntry
+	for rows.Next() {
+		var entry store.LedgerEntry
+		if err := rows.Scan(&entry.Kind, &entry.EntryType, &entry.Quantity, &entry.Unit, &entry.CostFen, &entry.At); err != nil {
+			return nil, fmt.Errorf("postgres: ledger: scan: %w", err)
+		}
+		out = append(out, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: ledger: rows: %w", err)
 	}
 	return out, nil
 }

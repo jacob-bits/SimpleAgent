@@ -15,6 +15,7 @@ import (
 
 	"simpleagent/internal/agent"
 	"simpleagent/internal/api"
+	"simpleagent/internal/llm"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
 )
@@ -115,7 +116,12 @@ func waitStatus(t *testing.T, ts *httptest.Server, id, want string) map[string]a
 }
 
 func TestCreateAndGetRun(t *testing.T) {
-	runner := &scriptedRunner{result: agent.Result{Answer: "Orion", Steps: 2, Reason: agent.StopFinalAnswer}}
+	runner := &scriptedRunner{result: agent.Result{
+		Answer: "Orion",
+		Steps:  2,
+		Reason: agent.StopFinalAnswer,
+		Usage:  llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+	}}
 	ts, _ := newServer(t, runner, fakeAuth{principal: run.Principal{TenantID: "acme"}, mode: "key"})
 
 	status, body := do(t, ts, http.MethodPost, "/v1/runs", `{"input":"question"}`)
@@ -130,6 +136,13 @@ func TestCreateAndGetRun(t *testing.T) {
 	run := waitStatus(t, ts, id, "succeeded")
 	if run["answer"] != "Orion" || run["input"] != "question" {
 		t.Fatalf("run = %+v", run)
+	}
+	usage, ok := run["usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("usage missing: %+v", run)
+	}
+	if usage["prompt_tokens"] != float64(10) || usage["completion_tokens"] != float64(5) || usage["total_tokens"] != float64(15) {
+		t.Fatalf("usage = %+v", usage)
 	}
 }
 

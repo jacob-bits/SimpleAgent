@@ -31,10 +31,20 @@ type runDTO struct {
 	StopReason string     `json:"stop_reason,omitempty"`
 	Steps      int        `json:"steps,omitempty"`
 	DurationMS int64      `json:"duration_ms,omitempty"`
+	Usage      *usageDTO  `json:"usage,omitempty"`
 	Error      *apiError  `json:"error,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// usageDTO is the token accounting a terminal run settled.
+type usageDTO struct {
+	Prompt     int `json:"prompt_tokens"`
+	Completion int `json:"completion_tokens"`
+	Total      int `json:"total_tokens"`
+	CacheHit   int `json:"cache_hit_tokens,omitempty"`
+	CacheMiss  int `json:"cache_miss_tokens,omitempty"`
 }
 
 type listDTO struct {
@@ -81,6 +91,15 @@ func runToDTO(rec *runmgr.Record) runDTO {
 		dto.DurationMS = rec.Result.Duration.Milliseconds()
 	case !rec.StartedAt.IsZero() && !rec.FinishedAt.IsZero():
 		dto.DurationMS = rec.FinishedAt.Sub(rec.StartedAt).Milliseconds()
+	}
+	if u := rec.Result.Usage; u.TotalTokens > 0 {
+		dto.Usage = &usageDTO{
+			Prompt:     u.PromptTokens,
+			Completion: u.CompletionTokens,
+			Total:      u.TotalTokens,
+			CacheHit:   u.PromptCacheHitTokens,
+			CacheMiss:  u.PromptCacheMissTokens,
+		}
 	}
 	if rec.Failure != nil {
 		dto.Error = &apiError{Code: rec.Failure.Code, Message: rec.Failure.Message}

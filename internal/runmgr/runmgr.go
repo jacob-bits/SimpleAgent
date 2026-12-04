@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"simpleagent/internal/agent"
+	"simpleagent/internal/llm"
 	"simpleagent/internal/run"
 	"simpleagent/internal/store"
 )
@@ -413,6 +414,13 @@ func recordFromStore(r store.Run) *Record {
 		Reason:   agent.StopReason(r.StopReason),
 		Steps:    r.Steps,
 		Duration: r.Duration,
+		Usage: llm.Usage{
+			PromptTokens:          r.Usage.Prompt,
+			CompletionTokens:      r.Usage.Completion,
+			TotalTokens:           r.Usage.Total,
+			PromptCacheHitTokens:  r.Usage.CacheHit,
+			PromptCacheMissTokens: r.Usage.CacheMiss,
+		},
 	}
 	if r.Failure != nil {
 		rec.Failure = &Failure{Code: r.Failure.Code, Message: r.Failure.Message}

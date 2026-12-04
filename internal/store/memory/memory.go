@@ -23,6 +23,7 @@ type Store struct {
 	now    func() time.Time
 	runs   map[string]*store.Run
 	events map[string][]store.RecordedEvent
+	ledger map[string][]store.LedgerEntry
 	leases map[string]lease
 	idem   map[string]idemEntry
 }
@@ -44,6 +45,7 @@ func NewWithClock(now func() time.Time) *Store {
 		now:    now,
 		runs:   make(map[string]*store.Run),
 		events: make(map[string][]store.RecordedEvent),
+		ledger: make(map[string][]store.LedgerEntry),
 		leases: make(map[string]lease),
 		idem:   make(map[string]idemEntry),
 	}
@@ -291,6 +293,9 @@ func (s *Store) FinishRun(ctx context.Context, id string, out store.Outcome) err
 	rec.Usage = out.Usage
 	rec.FinishedAt = out.FinishedAt
 	delete(s.leases, id)
+	if entry, ok := out.Settlement(); ok {
+		s.ledger[id] = append(s.ledger[id], entry)
+	}
 	if out.Failure != nil {
 		failure := *out.Failure
 		rec.Failure = &failure
@@ -331,6 +336,17 @@ func (s *Store) Events(ctx context.Context, tenantID, id string, after int64) ([
 		}
 	}
 	return out, nil
+}
+
+// Ledger implements store.Store.
+func (s *Store) Ledger(ctx context.Context, tenantID, id string) ([]store.LedgerEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.runs[id]
+	if !ok || rec.TenantID != tenantID {
+		return nil, store.ErrNotFound
+	}
+	return append([]store.LedgerEntry(nil), s.ledger[id]...), nil
 }
 
 // Ping implements store.Store.
