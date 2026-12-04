@@ -13,10 +13,17 @@ import (
 	"simpleagent/internal/config"
 )
 
-// writeConfig stores body in a fresh temporary file and returns its path.
+// writeConfig stores body as YAML in a fresh temporary file and returns its path.
 func writeConfig(t *testing.T, body string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.json")
+	return writeConfigFile(t, "config.yaml", body)
+}
+
+// writeConfigFile is writeConfig with an explicit file name, so tests can also
+// cover the JSON fallback.
+func writeConfigFile(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write temp config: %v", err)
 	}
@@ -25,7 +32,7 @@ func writeConfig(t *testing.T, body string) string {
 
 func TestDefault(t *testing.T) {
 	want := &config.Config{
-		LLM: config.LLMConfig{
+		LLM: config.LLMConfig{ //nolint:gosec // 期望值里的空 APIKey 是默认配置，不是凭据
 			BaseURL:        "https://api.openai.com/v1",
 			APIKey:         "",
 			APIKeyEnv:      "OPENAI_API_KEY",
@@ -55,6 +62,27 @@ func TestDefault(t *testing.T) {
 			RunTimeoutSeconds: 120,
 			ShutdownSeconds:   15,
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
+			MetricsEnabled:    true,
+		},
+		Worker: config.WorkerConfig{
+			PollIntervalMS:    500,
+			HeartbeatSeconds:  10,
+			QueueTTLSeconds:   600,
+			StaleAfterSeconds: 30,
+		},
+		Retention: config.RetentionConfig{
+			Days:         30,
+			SweepMinutes: 60,
+		},
+		Store: config.StoreConfig{
+			Driver: "memory",
+			Postgres: config.PostgresConfig{
+				Host:                  "127.0.0.1",
+				Port:                  5432,
+				SSLMode:               "disable",
+				MaxConns:              8,
+				ConnectTimeoutSeconds: 5,
+			},
 		},
 	}
 
@@ -78,23 +106,19 @@ func TestLoadWithoutPathUsesDefaults(t *testing.T) {
 }
 
 func TestLoadPartialOverride(t *testing.T) {
-	cfg, err := config.Load(writeConfig(t, `{
-		"llm": {
-			"base_url": "https://api.deepseek.com",
-			"api_key": "sk-explicit",
-			"model": "deepseek-flash",
-			"reasoning_effort": "none"
-		},
-		"agent": {
-			"min_steps": 2,
-			"max_steps": 5,
-			"no_progress_threshold": 0,
-			"verbose": true
-		},
-		"tools": {
-			"allowed_root": "/tmp/root"
-		}
-	}`))
+	cfg, err := config.Load(writeConfig(t, `llm:
+  base_url: https://api.deepseek.com
+  api_key: sk-explicit
+  model: deepseek-flash
+  reasoning_effort: none
+agent:
+  min_steps: 2
+  max_steps: 5
+  no_progress_threshold: 0
+  verbose: true
+tools:
+  allowed_root: /tmp/root
+`))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -150,7 +174,9 @@ func TestReasoningEffortValidation(t *testing.T) {
 }
 
 func TestLoadOmittedSectionKeepsDefaults(t *testing.T) {
-	cfg, err := config.Load(writeConfig(t, `{"agent":{"verbose":true}}`))
+	cfg, err := config.Load(writeConfig(t, `agent:
+  verbose: true
+`))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -167,13 +193,13 @@ func TestLoadOmittedSectionKeepsDefaults(t *testing.T) {
 }
 
 func TestLoadExampleConfig(t *testing.T) {
-	path := filepath.Join("..", "..", "config.example.json")
+	path := filepath.Join("..", "..", "config.example.yaml")
 	cfg, err := config.Load(path)
 	if err != nil {
 		t.Fatalf("Load(%q) error = %v", path, err)
 	}
 	if !reflect.DeepEqual(cfg, config.Default()) {
-		t.Fatalf("config.example.json = %#v, want defaults %#v", cfg, config.Default())
+		t.Fatalf("config.example.yaml = %#v, want defaults %#v", cfg, config.Default())
 	}
 }
 
@@ -184,13 +210,13 @@ func TestLoadErrors(t *testing.T) {
 		want string
 	}{
 		{"empty file", "", "file is empty"},
-		{"top-level null", "null", "top-level value must be a JSON object"},
-		{"top-level array", "[]", "top-level value must be a JSON object"},
-		{"malformed json", `{"llm":`, "decode JSON"},
-		{"unknown top-level field", `{"nope": true}`, "unknown field"},
-		{"unknown nested field", `{"agent":{"nope": true}}`, "unknown field"},
-		{"trailing json value", `{"agent":{"min_steps":2}} {"agent":{"min_steps":3}}`, "after top-level JSON object"},
-		{"invalid value", `{"agent":{"min_steps":0}}`, "agent.min_steps"},
+		{"top-level null", "null", "file is empty"},
+		{"top-level array", "- llm\n", "parse config"},
+		{"malformed yaml", "llm: [\n", "parse config"},
+		{"unknown top-level field", "nope: true\n", "unknown field"},
+		{"unknown nested field", "agent:\n  nope: true\n", "unknown field"},
+		{"wrong value type", "agent:\n  verbose: 4\n", "decode config"},
+		{"invalid value", "agent:\n  min_steps: 0\n", "agent.min_steps"},
 	}
 
 	for _, tt := range tests {
@@ -209,8 +235,24 @@ func TestLoadErrors(t *testing.T) {
 	}
 }
 
+// TestLoadJSONCompatibility keeps the pre-YAML files readable: the parser is
+// chosen by extension, so an existing config.json keeps working.
+func TestLoadJSONCompatibility(t *testing.T) {
+	path := writeConfigFile(t, "config.json", `{"agent":{"min_steps":3}}`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Agent.MinSteps != 3 {
+		t.Fatalf("agent.min_steps = %d, want 3", cfg.Agent.MinSteps)
+	}
+	if cfg.Agent.MaxSteps != config.Default().Agent.MaxSteps {
+		t.Fatalf("agent.max_steps = %d, want the default", cfg.Agent.MaxSteps)
+	}
+}
+
 func TestLoadMissingFile(t *testing.T) {
-	_, err := config.Load(filepath.Join(t.TempDir(), "missing.json"))
+	_, err := config.Load(filepath.Join(t.TempDir(), "missing.yaml"))
 	if err == nil {
 		t.Fatal("Load() error = nil, want error")
 	}
@@ -320,15 +362,15 @@ func TestValidateReportsAllProblems(t *testing.T) {
 }
 
 func TestLoadServerSection(t *testing.T) {
-	path := writeConfig(t, `{
-		"server": {
-			"addr": "127.0.0.1:9090",
-			"max_concurrent_runs": 8,
-			"tenants": {
-				"acme": {"allowed_roots": ["/srv/acme/docs", "/srv/acme/wiki"]}
-			}
-		}
-	}`)
+	path := writeConfig(t, `server:
+  addr: 127.0.0.1:9090
+  max_concurrent_runs: 8
+  tenants:
+    acme:
+      allowed_roots:
+        - /srv/acme/docs
+        - /srv/acme/wiki
+`)
 
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -445,4 +487,195 @@ func TestResolveAPIKey(t *testing.T) {
 			t.Errorf("ResolveAPIKey() = %q, want %q", got, "sk-from-process")
 		}
 	})
+}
+
+func TestStoreDefaults(t *testing.T) {
+	cfg := config.Default()
+	if cfg.Store.Driver != "memory" {
+		t.Fatalf("store.driver = %q, want memory", cfg.Store.Driver)
+	}
+	if cfg.Store.Postgres.Port != 5432 || cfg.Store.Postgres.SSLMode != "disable" {
+		t.Fatalf("postgres defaults = %+v", cfg.Store.Postgres)
+	}
+}
+
+func TestStoreValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{"unknown driver", func(c *config.Config) { c.Store.Driver = "sqlite" }, "store.driver"},
+		{"postgres without target", func(c *config.Config) { c.Store.Driver = "postgres" }, "dsn_env or database"},
+		{"dsn env and database", func(c *config.Config) {
+			c.Store.Driver = "postgres"
+			c.Store.Postgres.DSNEnv = "DSN"
+			c.Store.Postgres.Database = "db"
+		}, "mutually exclusive"},
+		{"bad sslmode", func(c *config.Config) {
+			c.Store.Driver = "postgres"
+			c.Store.Postgres.DSNEnv = "DSN"
+			c.Store.Postgres.SSLMode = "sure"
+		}, "sslmode"},
+		{"bad port", func(c *config.Config) {
+			c.Store.Driver = "postgres"
+			c.Store.Postgres.Database = "db"
+			c.Store.Postgres.User = "u"
+			c.Store.Postgres.Port = 0
+		}, "port"},
+		{"missing user", func(c *config.Config) {
+			c.Store.Driver = "postgres"
+			c.Store.Postgres.Database = "db"
+		}, "user is required"},
+		{"bad max conns", func(c *config.Config) {
+			c.Store.Driver = "postgres"
+			c.Store.Postgres.DSNEnv = "DSN"
+			c.Store.Postgres.MaxConns = 0
+		}, "max_conns"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %q, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestStorePostgresAcceptsBothTargets(t *testing.T) {
+	byDSN := config.Default()
+	byDSN.Store.Driver = "postgres"
+	byDSN.Store.Postgres.DSNEnv = "SIMPLEAGENT_DATABASE_URL"
+	if err := byDSN.Validate(); err != nil {
+		t.Fatalf("dsn config rejected: %v", err)
+	}
+
+	structured := config.Default()
+	structured.Store.Driver = "postgres"
+	structured.Store.Postgres.Database = "simpleagent"
+	structured.Store.Postgres.User = "simpleagent"
+	if err := structured.Validate(); err != nil {
+		t.Fatalf("structured config rejected: %v", err)
+	}
+}
+
+func TestResolvePostgresDSN(t *testing.T) {
+	env := func(values map[string]string) func(string) string {
+		return func(key string) string { return values[key] }
+	}
+
+	fromEnv := config.Default()
+	fromEnv.Store.Postgres.DSNEnv = "SIMPLEAGENT_DATABASE_URL"
+	dsn, err := fromEnv.ResolvePostgresDSNWithEnv(env(map[string]string{
+		"SIMPLEAGENT_DATABASE_URL": "postgres://explicit@db:5432/app?sslmode=require",
+	}))
+	if err != nil {
+		t.Fatalf("ResolvePostgresDSNWithEnv: %v", err)
+	}
+	if dsn != "postgres://explicit@db:5432/app?sslmode=require" {
+		t.Fatalf("dsn = %q", dsn)
+	}
+	if _, err := fromEnv.ResolvePostgresDSNWithEnv(env(nil)); err == nil {
+		t.Fatal("empty dsn_env accepted, want error")
+	}
+
+	structured := config.Default()
+	structured.Store.Postgres.Host = "db.internal"
+	structured.Store.Postgres.Port = 6543
+	structured.Store.Postgres.Database = "simpleagent"
+	structured.Store.Postgres.User = "agent"
+	structured.Store.Postgres.SSLMode = "require"
+	structured.Store.Postgres.PasswordEnv = "SIMPLEAGENT_DB_PASSWORD"
+	dsn, err = structured.ResolvePostgresDSNWithEnv(env(map[string]string{
+		"SIMPLEAGENT_DB_PASSWORD": "s3cret",
+	}))
+	if err != nil {
+		t.Fatalf("ResolvePostgresDSNWithEnv: %v", err)
+	}
+	//nolint:gosec // 测试用的假 DSN，验证密码只从环境变量解析
+	want := "postgres://agent:s3cret@db.internal:6543/simpleagent?sslmode=require"
+	if dsn != want {
+		t.Fatalf("dsn = %q, want %q", dsn, want)
+	}
+}
+
+func TestLoadStoreSection(t *testing.T) {
+	path := writeConfig(t, `store:
+  driver: postgres
+  postgres:
+    host: db.internal
+    database: simpleagent
+    user: agent
+    password_env: SIMPLEAGENT_DB_PASSWORD
+    max_conns: 16
+`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Store.Driver != "postgres" || cfg.Store.Postgres.Host != "db.internal" {
+		t.Fatalf("store = %+v", cfg.Store)
+	}
+	if cfg.Store.Postgres.MaxConns != 16 {
+		t.Fatalf("max_conns = %d, want 16", cfg.Store.Postgres.MaxConns)
+	}
+	if cfg.Store.Postgres.Port != 5432 || cfg.Store.Postgres.ConnectTimeoutSeconds != 5 {
+		t.Fatalf("defaults lost: %+v", cfg.Store.Postgres)
+	}
+}
+
+func TestRetentionValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{"no days", func(c *config.Config) { c.Retention.Days = 0 }, "retention.days"},
+		{"no sweep interval", func(c *config.Config) { c.Retention.SweepMinutes = 0 }, "retention.sweep_minutes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %q, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestWorkerValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{"poll too small", func(c *config.Config) { c.Worker.PollIntervalMS = 10 }, "poll_interval_ms"},
+		{"poll too large", func(c *config.Config) { c.Worker.PollIntervalMS = 60000 }, "poll_interval_ms"},
+		{"no heartbeat", func(c *config.Config) { c.Worker.HeartbeatSeconds = 0 }, "heartbeat_seconds"},
+		{"no queue ttl", func(c *config.Config) { c.Worker.QueueTTLSeconds = 0 }, "queue_ttl_seconds"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %q, want it to contain %q", err, tt.want)
+			}
+		})
+	}
 }

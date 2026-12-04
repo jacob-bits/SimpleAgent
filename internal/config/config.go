@@ -11,16 +11,18 @@ package config
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/go-viper/mapstructure/v2"
+	"github.com/spf13/viper"
 )
 
 // ErrInvalidConfig marks every configuration failure (unreadable file,
@@ -30,40 +32,43 @@ var ErrInvalidConfig = errors.New("invalid configuration")
 
 // Config is the root configuration object loaded from JSON.
 type Config struct {
-	LLM    LLMConfig    `json:"llm"`
-	Agent  AgentConfig  `json:"agent"`
-	Tools  ToolsConfig  `json:"tools"`
-	Server ServerConfig `json:"server"`
+	LLM       LLMConfig       `json:"llm" mapstructure:"llm"`
+	Agent     AgentConfig     `json:"agent" mapstructure:"agent"`
+	Tools     ToolsConfig     `json:"tools" mapstructure:"tools"`
+	Server    ServerConfig    `json:"server" mapstructure:"server"`
+	Store     StoreConfig     `json:"store" mapstructure:"store"`
+	Worker    WorkerConfig    `json:"worker" mapstructure:"worker"`
+	Retention RetentionConfig `json:"retention" mapstructure:"retention"`
 }
 
 // LLMConfig configures the OpenAI-compatible Chat Completions adapter.
 type LLMConfig struct {
-	BaseURL         string  `json:"base_url"`
-	APIKey          string  `json:"api_key"`
-	APIKeyEnv       string  `json:"api_key_env"`
-	Model           string  `json:"model"`
-	Temperature     float64 `json:"temperature"`
-	MaxTokens       int     `json:"max_tokens"`
-	TimeoutSeconds  int     `json:"timeout_seconds"`
-	ReasoningEffort string  `json:"reasoning_effort"`
+	BaseURL         string  `json:"base_url" mapstructure:"base_url"`
+	APIKey          string  `json:"api_key" mapstructure:"api_key"`
+	APIKeyEnv       string  `json:"api_key_env" mapstructure:"api_key_env"`
+	Model           string  `json:"model" mapstructure:"model"`
+	Temperature     float64 `json:"temperature" mapstructure:"temperature"`
+	MaxTokens       int     `json:"max_tokens" mapstructure:"max_tokens"`
+	TimeoutSeconds  int     `json:"timeout_seconds" mapstructure:"timeout_seconds"`
+	ReasoningEffort string  `json:"reasoning_effort" mapstructure:"reasoning_effort"`
 }
 
 // AgentConfig configures the ReAct loop and its termination guards.
 type AgentConfig struct {
-	MinSteps            int     `json:"min_steps"`
-	MaxSteps            int     `json:"max_steps"`
-	MaxRepeatedActions  int     `json:"max_repeated_actions"`
-	NoProgressThreshold float64 `json:"no_progress_threshold"`
-	NoProgressMinChars  int     `json:"no_progress_min_chars"`
-	MaxHistoryChars     int     `json:"max_history_chars"` // UTF-8 bytes; name kept for compatibility.
-	TimeoutSeconds      int     `json:"timeout_seconds"`
-	Verbose             bool    `json:"verbose"`
+	MinSteps            int     `json:"min_steps" mapstructure:"min_steps"`
+	MaxSteps            int     `json:"max_steps" mapstructure:"max_steps"`
+	MaxRepeatedActions  int     `json:"max_repeated_actions" mapstructure:"max_repeated_actions"`
+	NoProgressThreshold float64 `json:"no_progress_threshold" mapstructure:"no_progress_threshold"`
+	NoProgressMinChars  int     `json:"no_progress_min_chars" mapstructure:"no_progress_min_chars"`
+	MaxHistoryChars     int     `json:"max_history_chars" mapstructure:"max_history_chars"` // UTF-8 bytes; name kept for compatibility.
+	TimeoutSeconds      int     `json:"timeout_seconds" mapstructure:"timeout_seconds"`
+	Verbose             bool    `json:"verbose" mapstructure:"verbose"`
 }
 
 // ToolsConfig configures the read-only file tools.
 type ToolsConfig struct {
-	AllowedRoot  string `json:"allowed_root"`
-	MaxFileBytes int64  `json:"max_file_bytes"`
+	AllowedRoot  string `json:"allowed_root" mapstructure:"allowed_root"`
+	MaxFileBytes int64  `json:"max_file_bytes" mapstructure:"max_file_bytes"`
 }
 
 // DefaultMaxInputBytes is the shared limit for one question, measured in
@@ -73,18 +78,56 @@ const DefaultMaxInputBytes = 64 << 10
 
 // ServerConfig configures the HTTP server (Phase 1).
 type ServerConfig struct {
-	Addr              string                  `json:"addr"`
-	MaxConcurrentRuns int                     `json:"max_concurrent_runs"`
-	QueueSize         int                     `json:"queue_size"`
-	RunTimeoutSeconds int                     `json:"run_timeout_seconds"`
-	ShutdownSeconds   int                     `json:"shutdown_seconds"`
-	APIKeysEnv        string                  `json:"api_keys_env"`
-	Tenants           map[string]TenantConfig `json:"tenants"`
+	Addr              string                  `json:"addr" mapstructure:"addr"`
+	MaxConcurrentRuns int                     `json:"max_concurrent_runs" mapstructure:"max_concurrent_runs"`
+	QueueSize         int                     `json:"queue_size" mapstructure:"queue_size"`
+	RunTimeoutSeconds int                     `json:"run_timeout_seconds" mapstructure:"run_timeout_seconds"`
+	ShutdownSeconds   int                     `json:"shutdown_seconds" mapstructure:"shutdown_seconds"`
+	APIKeysEnv        string                  `json:"api_keys_env" mapstructure:"api_keys_env"`
+	MetricsEnabled    bool                    `json:"metrics_enabled" mapstructure:"metrics_enabled"`
+	Tenants           map[string]TenantConfig `json:"tenants" mapstructure:"tenants"`
 }
 
 // TenantConfig maps one tenant to the filesystem roots its runs may read.
 type TenantConfig struct {
-	AllowedRoots []string `json:"allowed_roots"`
+	AllowedRoots []string `json:"allowed_roots" mapstructure:"allowed_roots"`
+}
+
+// WorkerConfig tunes queue polling and the run lease.
+type WorkerConfig struct {
+	PollIntervalMS    int `json:"poll_interval_ms" mapstructure:"poll_interval_ms"`
+	HeartbeatSeconds  int `json:"heartbeat_seconds" mapstructure:"heartbeat_seconds"`
+	QueueTTLSeconds   int `json:"queue_ttl_seconds" mapstructure:"queue_ttl_seconds"`
+	StaleAfterSeconds int `json:"stale_after_seconds" mapstructure:"stale_after_seconds"`
+}
+
+// RetentionConfig bounds how long a finished run keeps its events and prose.
+// The run header and the billing ledger are never removed.
+type RetentionConfig struct {
+	Days         int `json:"days" mapstructure:"days"`
+	SweepMinutes int `json:"sweep_minutes" mapstructure:"sweep_minutes"`
+}
+
+// StoreConfig selects where runs and their events are persisted.
+type StoreConfig struct {
+	Driver   string         `json:"driver" mapstructure:"driver"`
+	Postgres PostgresConfig `json:"postgres" mapstructure:"postgres"`
+}
+
+// PostgresConfig points at the database. Secrets are never stored here:
+// dsn_env and password_env name environment variables that are resolved at
+// use time, so the config struct and its logs stay clean.
+type PostgresConfig struct {
+	DSNEnv                string `json:"dsn_env" mapstructure:"dsn_env"`
+	Host                  string `json:"host" mapstructure:"host"`
+	Port                  int    `json:"port" mapstructure:"port"`
+	Database              string `json:"database" mapstructure:"database"`
+	User                  string `json:"user" mapstructure:"user"`
+	SSLMode               string `json:"sslmode" mapstructure:"sslmode"`
+	PasswordEnv           string `json:"password_env" mapstructure:"password_env"`
+	MaxConns              int32  `json:"max_conns" mapstructure:"max_conns"`
+	MinConns              int32  `json:"min_conns" mapstructure:"min_conns"`
+	ConnectTimeoutSeconds int    `json:"connect_timeout_seconds" mapstructure:"connect_timeout_seconds"`
 }
 
 // reservedLocalTenant is the deployment-mode identifier used by dev-local
@@ -97,7 +140,7 @@ var tenantNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 // The returned value is fully populated and passes Validate.
 func Default() *Config {
 	return &Config{
-		LLM: LLMConfig{
+		LLM: LLMConfig{ //nolint:gosec // 默认值不含密钥；key 由 llm.api_key_env 指向的变量提供
 			BaseURL:        "https://api.openai.com/v1",
 			APIKey:         "",
 			APIKeyEnv:      "OPENAI_API_KEY",
@@ -127,6 +170,27 @@ func Default() *Config {
 			RunTimeoutSeconds: 120,
 			ShutdownSeconds:   15,
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
+			MetricsEnabled:    true,
+		},
+		Worker: WorkerConfig{
+			PollIntervalMS:    500,
+			HeartbeatSeconds:  10,
+			QueueTTLSeconds:   600,
+			StaleAfterSeconds: 30,
+		},
+		Retention: RetentionConfig{
+			Days:         30,
+			SweepMinutes: 60,
+		},
+		Store: StoreConfig{
+			Driver: "memory",
+			Postgres: PostgresConfig{
+				Host:                  "127.0.0.1",
+				Port:                  5432,
+				SSLMode:               "disable",
+				MaxConns:              8,
+				ConnectTimeoutSeconds: 5,
+			},
 		},
 	}
 }
@@ -142,11 +206,7 @@ func Load(path string) (*Config, error) {
 	cfg := Default()
 
 	if path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("%w: read %s: %w", ErrInvalidConfig, path, err)
-		}
-		if err := decode(data, cfg); err != nil {
+		if err := decodeFile(path, cfg); err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrInvalidConfig, path, err)
 		}
 	}
@@ -160,31 +220,52 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// decode overlays one JSON object onto cfg. It rejects anything that is not a
-// single top-level object so that a typo cannot silently degrade to defaults.
-func decode(data []byte, cfg *Config) error {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 {
+// decodeFile overlays one YAML document onto cfg. JSON is still accepted by
+// extension so existing config files keep working.
+//
+// Decoding is strict: unknown keys, values of the wrong type, and a document
+// that is not a mapping are rejected rather than silently ignored. Fields
+// omitted from the file keep their default value.
+func decodeFile(path string, cfg *Config) error {
+	//nolint:gosec // -config 就是操作者指定的文件路径，读它正是这个函数的职责
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read file: %w", err)
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
 		return errors.New("file is empty")
 	}
-	if trimmed[0] != '{' {
-		return errors.New("top-level value must be a JSON object")
-	}
 
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
-		return fmt.Errorf("decode JSON: %w", err)
+	v := viper.New()
+	v.SetConfigType(configType(path))
+	if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
+		return fmt.Errorf("parse config: %w", err)
 	}
-
-	var trailing json.RawMessage
-	switch err := dec.Decode(&trailing); {
-	case err == nil:
-		return errors.New("unexpected data after top-level JSON object")
-	case !errors.Is(err, io.EOF):
-		return fmt.Errorf("unexpected trailing data: %w", err)
+	if len(v.AllSettings()) == 0 {
+		return errors.New("file is empty")
+	}
+	// Weak typing is off: "4" must not silently become 4, and 4 must not
+	// become true. A type mismatch is a configuration error.
+	if err := v.UnmarshalExact(cfg, func(dc *mapstructure.DecoderConfig) {
+		dc.WeaklyTypedInput = false
+	}); err != nil {
+		// mapstructure reports stray keys as "has invalid keys"; name the
+		// problem the way the user sees it.
+		if strings.Contains(err.Error(), "invalid keys") {
+			return fmt.Errorf("unknown field: %w", err)
+		}
+		return fmt.Errorf("decode config: %w", err)
 	}
 	return nil
+}
+
+// configType picks the parser by extension. YAML is the documented format;
+// JSON stays readable so old config files do not break on upgrade.
+func configType(path string) string {
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		return "json"
+	}
+	return "yaml"
 }
 
 // Validate checks every documented constraint in DESIGN.md §7.2 and reports
@@ -247,6 +328,9 @@ func (c *Config) Validate() error {
 	}
 
 	c.validateServer(add)
+	c.validateStore(add)
+	c.validateWorker(add)
+	c.validateRetention(add)
 
 	if len(problems) == 0 {
 		return nil
@@ -298,6 +382,90 @@ func (c *Config) validateServer(add func(string, ...any)) {
 	}
 }
 
+// validateWorker checks the polling and lease settings.
+func (c *Config) validateWorker(add func(string, ...any)) {
+	w := c.Worker
+	if w.PollIntervalMS < 50 || w.PollIntervalMS > 5000 {
+		add("worker.poll_interval_ms must be 50-5000, got %d", w.PollIntervalMS)
+	}
+	if w.HeartbeatSeconds < 1 {
+		add("worker.heartbeat_seconds must be >= 1, got %d", w.HeartbeatSeconds)
+	}
+	if w.QueueTTLSeconds < 1 {
+		add("worker.queue_ttl_seconds must be >= 1, got %d", w.QueueTTLSeconds)
+	}
+	if w.StaleAfterSeconds < 3*w.HeartbeatSeconds {
+		add("worker.stale_after_seconds must be >= 3 * heartbeat_seconds (%d), got %d",
+			3*w.HeartbeatSeconds, w.StaleAfterSeconds)
+	}
+}
+
+// validateRetention keeps the sweeper from being configured into a no-op:
+// days 0 would delete everything the moment it finished.
+func (c *Config) validateRetention(add func(string, ...any)) {
+	r := c.Retention
+	if r.Days < 1 {
+		add("retention.days must be >= 1, got %d", r.Days)
+	}
+	if r.SweepMinutes < 1 {
+		add("retention.sweep_minutes must be >= 1, got %d", r.SweepMinutes)
+	}
+}
+
+// validateStore checks the persistence section. The database itself is not
+// contacted here: startup does that so a bad host fails before serving.
+func (c *Config) validateStore(add func(string, ...any)) {
+	s := c.Store
+	switch s.Driver {
+	case "memory":
+		return
+	case "postgres":
+	default:
+		add("store.driver must be memory or postgres, got %q", s.Driver)
+		return
+	}
+
+	pg := s.Postgres
+	if pg.MaxConns <= 0 {
+		add("store.postgres.max_conns must be > 0, got %d", pg.MaxConns)
+	}
+	if pg.MinConns < 0 {
+		add("store.postgres.min_conns must be >= 0, got %d", pg.MinConns)
+	}
+	if pg.MinConns > pg.MaxConns {
+		add("store.postgres.min_conns (%d) must be <= max_conns (%d)", pg.MinConns, pg.MaxConns)
+	}
+	if pg.ConnectTimeoutSeconds <= 0 {
+		add("store.postgres.connect_timeout_seconds must be > 0, got %d", pg.ConnectTimeoutSeconds)
+	}
+	switch pg.SSLMode {
+	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		add("store.postgres.sslmode is invalid: %q", pg.SSLMode)
+	}
+
+	// Either a DSN from the environment, or structured fields; not both.
+	if pg.DSNEnv != "" && pg.Database != "" {
+		add("store.postgres.dsn_env and database are mutually exclusive")
+		return
+	}
+	if pg.DSNEnv == "" && pg.Database == "" {
+		add("store.postgres needs dsn_env or database")
+		return
+	}
+	if pg.Database != "" {
+		if strings.TrimSpace(pg.Host) == "" {
+			add("store.postgres.host is required")
+		}
+		if pg.Port < 1 || pg.Port > 65535 {
+			add("store.postgres.port must be 1-65535, got %d", pg.Port)
+		}
+		if strings.TrimSpace(pg.User) == "" {
+			add("store.postgres.user is required")
+		}
+	}
+}
+
 // validHTTPURL reports whether raw is an absolute http/https URL with a host.
 func validHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
@@ -330,6 +498,40 @@ func (c *Config) ResolveAPIKey() string {
 // so tests do not need to mutate the real process environment.
 func (c *Config) ResolveAPIKeyWithEnv(getenv func(string) string) string {
 	return c.LLM.ResolveAPIKeyWithEnv(getenv)
+}
+
+// ResolvePostgresDSN returns the connection string using the process
+// environment. An explicit dsn_env wins; otherwise the structured fields are
+// assembled with the password read from password_env on demand.
+func (c *Config) ResolvePostgresDSN() (string, error) {
+	return c.ResolvePostgresDSNWithEnv(os.Getenv)
+}
+
+// ResolvePostgresDSNWithEnv is ResolvePostgresDSN with an injectable lookup.
+func (c *Config) ResolvePostgresDSNWithEnv(getenv func(string) string) (string, error) {
+	pg := c.Store.Postgres
+	if pg.DSNEnv != "" {
+		dsn := getenv(pg.DSNEnv)
+		if dsn == "" {
+			return "", fmt.Errorf("store.postgres.dsn_env %q is not set", pg.DSNEnv)
+		}
+		return dsn, nil
+	}
+
+	u := &url.URL{
+		Scheme: "postgres",
+		Host:   net.JoinHostPort(pg.Host, strconv.Itoa(pg.Port)),
+		Path:   "/" + pg.Database,
+	}
+	if pg.PasswordEnv != "" {
+		u.User = url.UserPassword(pg.User, getenv(pg.PasswordEnv))
+	} else {
+		u.User = url.User(pg.User)
+	}
+	query := url.Values{}
+	query.Set("sslmode", pg.SSLMode)
+	u.RawQuery = query.Encode()
+	return u.String(), nil
 }
 
 // ResolveAPIKey returns the effective API key using the process environment.

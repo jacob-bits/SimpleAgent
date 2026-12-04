@@ -1,0 +1,60 @@
+# SimpleAgent 配置示例。所有键都等于内置默认值，按需覆盖。
+# 优先级：内置默认值 < 本文件 < 显式 flag；密钥只通过 *_env 指向环境变量。
+llm:
+  base_url: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY
+  model: gpt-4o-mini
+  temperature: 0
+  max_tokens: 1024
+  timeout_seconds: 60
+
+agent:
+  min_steps: 1
+  max_steps: 8
+  max_repeated_actions: 2
+  no_progress_threshold: 0.95
+  no_progress_min_chars: 80
+  max_history_chars: 200000
+  timeout_seconds: 120
+  verbose: false
+
+tools:
+  allowed_root: .
+  max_file_bytes: 65536
+
+server:
+  addr: 127.0.0.1:8080
+  max_concurrent_runs: 4
+  queue_size: 32
+  run_timeout_seconds: 120
+  shutdown_seconds: 15
+  api_keys_env: SIMPLEAGENT_API_KEYS
+  # /metrics 与主 mux 同端口、不鉴权；关掉它同时关闭进程内指标采集。
+  metrics_enabled: true
+
+# 运行态持久化：memory 重启即丢（本地默认）；postgres 需要先建库。
+store:
+  driver: memory
+  # driver 改成 postgres 时启用下面的配置（dsn_env 与 host/database 二选一）：
+  # postgres:
+  #   dsn_env: SIMPLEAGENT_DATABASE_URL
+  #   max_conns: 8
+  #   connect_timeout_seconds: 5
+  #   host: 127.0.0.1
+  #   port: 5432
+  #   database: simpleagent
+  #   user: simpleagent
+  #   sslmode: disable
+  #   password_env: SIMPLEAGENT_DB_PASSWORD
+
+# 队列轮询与租约：poll 越小响应越快，代价是空转查询。
+worker:
+  poll_interval_ms: 500
+  heartbeat_seconds: 10
+  queue_ttl_seconds: 600
+  stale_after_seconds: 30
+
+# 保留期：过期 run 删事件与正文，run 头与账本保留；扫描间隔按分钟。
+retention:
+  days: 30
+  sweep_minutes: 60

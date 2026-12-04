@@ -4,8 +4,10 @@
 /bin/
 /coverage.html
 
-# Local runtime configuration and secrets
+# Local runtime configuration and secrets (config.example.yaml stays tracked)
 config.json
+config.yaml
+config.yml
 .env
 .env.*
 

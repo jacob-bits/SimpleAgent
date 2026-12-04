@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"simpleagent/internal/agent"
 	"simpleagent/internal/api"
+	"simpleagent/internal/llm"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
 )
@@ -114,7 +116,12 @@ func waitStatus(t *testing.T, ts *httptest.Server, id, want string) map[string]a
 }
 
 func TestCreateAndGetRun(t *testing.T) {
-	runner := &scriptedRunner{result: agent.Result{Answer: "Orion", Steps: 2, Reason: agent.StopFinalAnswer}}
+	runner := &scriptedRunner{result: agent.Result{
+		Answer: "Orion",
+		Steps:  2,
+		Reason: agent.StopFinalAnswer,
+		Usage:  llm.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+	}}
 	ts, _ := newServer(t, runner, fakeAuth{principal: run.Principal{TenantID: "acme"}, mode: "key"})
 
 	status, body := do(t, ts, http.MethodPost, "/v1/runs", `{"input":"question"}`)
@@ -129,6 +136,13 @@ func TestCreateAndGetRun(t *testing.T) {
 	run := waitStatus(t, ts, id, "succeeded")
 	if run["answer"] != "Orion" || run["input"] != "question" {
 		t.Fatalf("run = %+v", run)
+	}
+	usage, ok := run["usage"].(map[string]any)
+	if !ok {
+		t.Fatalf("usage missing: %+v", run)
+	}
+	if usage["prompt_tokens"] != float64(10) || usage["completion_tokens"] != float64(5) || usage["total_tokens"] != float64(15) {
+		t.Fatalf("usage = %+v", usage)
 	}
 }
 
@@ -303,5 +317,73 @@ func TestListRuns(t *testing.T) {
 	}
 	if len(list.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(list.Items))
+	}
+}
+
+func TestIdempotentCreate(t *testing.T) {
+	block := make(chan struct{})
+	runner := &scriptedRunner{block: block, started: make(chan struct{}, 1)}
+	ts, _ := newServer(t, runner, fakeAuth{principal: run.Principal{TenantID: "acme"}})
+	defer close(block)
+
+	post := func(body string) (int, http.Header, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/runs", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "key-1")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("do: %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return resp.StatusCode, resp.Header, data
+	}
+
+	status, _, firstBody := post(`{"input":"q"}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("first create = %d, body = %s", status, firstBody)
+	}
+	status, header, secondBody := post(`{"input":"q"}`)
+	if status != http.StatusAccepted {
+		t.Fatalf("replayed create = %d, body = %s", status, secondBody)
+	}
+	if header.Get("Idempotent-Replayed") != "true" {
+		t.Fatal("replayed create is missing Idempotent-Replayed")
+	}
+	var first, second struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(firstBody, &first); err != nil {
+		t.Fatalf("decode first: %v", err)
+	}
+	if err := json.Unmarshal(secondBody, &second); err != nil {
+		t.Fatalf("decode second: %v", err)
+	}
+	if first.ID != second.ID {
+		t.Fatalf("ids differ: %q vs %q", first.ID, second.ID)
+	}
+	badReq, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/runs", strings.NewReader(`{"input":"q"}`))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	badReq.Header.Set("Idempotency-Key", strings.Repeat("k", 129))
+	badResp, err := ts.Client().Do(badReq)
+	if err != nil {
+		t.Fatalf("do: %v", err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("long key = %d, want 400", badResp.StatusCode)
+	}
+
+	if status, _, body := post(`{"input":"different"}`); status != http.StatusUnprocessableEntity {
+		t.Fatalf("conflicting create = %d, body = %s", status, body)
 	}
 }

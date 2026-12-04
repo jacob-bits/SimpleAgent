@@ -27,8 +27,12 @@ import (
 	"simpleagent/internal/api"
 	"simpleagent/internal/app"
 	"simpleagent/internal/config"
+	"simpleagent/internal/metrics"
 	"simpleagent/internal/obs"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store"
+	"simpleagent/internal/store/memory"
+	"simpleagent/internal/store/postgres"
 	"simpleagent/internal/version"
 )
 
@@ -104,18 +108,45 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUse
 	}
 
+	runStore, err := openStore(ctx, cfg, logger)
+	if err != nil {
+		printError(stderr, err)
+		return exitUse
+	}
+	defer func() { _ = runStore.Close(context.Background()) }()
+
+	// A disabled /metrics also disables collection: counting into a registry
+	// nobody can scrape is pure overhead.
+	var metricsRecorder *metrics.Metrics
+	if cfg.Server.MetricsEnabled {
+		metricsRecorder = metrics.New()
+	}
+
 	manager, err := runmgr.New(runmgr.Config{
-		MaxConcurrent: cfg.Server.MaxConcurrentRuns,
-		QueueSize:     cfg.Server.QueueSize,
-		RunTimeout:    time.Duration(cfg.Server.RunTimeoutSeconds) * time.Second,
-		Tenants:       policies,
-	}, runner)
+		MaxConcurrent:  cfg.Server.MaxConcurrentRuns,
+		QueueSize:      cfg.Server.QueueSize,
+		RunTimeout:     time.Duration(cfg.Server.RunTimeoutSeconds) * time.Second,
+		Tenants:        policies,
+		Logger:         logger,
+		PollInterval:   time.Duration(cfg.Worker.PollIntervalMS) * time.Millisecond,
+		Heartbeat:      time.Duration(cfg.Worker.HeartbeatSeconds) * time.Second,
+		QueueTTL:       time.Duration(cfg.Worker.QueueTTLSeconds) * time.Second,
+		StaleAfter:     time.Duration(cfg.Worker.StaleAfterSeconds) * time.Second,
+		Metrics:        metricsRecorder,
+		SweepRetention: time.Duration(cfg.Retention.Days) * 24 * time.Hour,
+		SweepInterval:  time.Duration(cfg.Retention.SweepMinutes) * time.Minute,
+	}, runner, runStore)
 	if err != nil {
 		printError(stderr, err)
 		return exitUse
 	}
 
-	apiServer, err := api.New(api.Deps{Manager: manager, Auth: auth, Logger: logger})
+	apiServer, err := api.New(api.Deps{
+		Manager: manager,
+		Auth:    auth,
+		Logger:  logger,
+		Metrics: metricsRecorder,
+	})
 	if err != nil {
 		_ = manager.Close(context.Background())
 		printError(stderr, err)
@@ -204,6 +235,41 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
+// openStore builds the configured persistence. A postgres store is opened and
+// migrated before the listener starts, so a bad database fails at startup; the
+// memory store is for local runs and says so.
+func openStore(ctx context.Context, cfg *config.Config, logger *slog.Logger) (store.Store, error) {
+	switch cfg.Store.Driver {
+	case "postgres":
+		dsn, err := cfg.ResolvePostgresDSN()
+		if err != nil {
+			return nil, err
+		}
+		st, err := postgres.Open(ctx, postgres.Config{
+			DSN:            dsn,
+			MaxConns:       cfg.Store.Postgres.MaxConns,
+			MinConns:       cfg.Store.Postgres.MinConns,
+			ConnectTimeout: time.Duration(cfg.Store.Postgres.ConnectTimeoutSeconds) * time.Second,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := st.Migrate(ctx); err != nil {
+			_ = st.Close(ctx)
+			return nil, err
+		}
+		logger.Info("store.ready",
+			"driver", "postgres",
+			"host", cfg.Store.Postgres.Host,
+			"database", cfg.Store.Postgres.Database,
+		)
+		return st, nil
+	default:
+		logger.Warn("store.memory: runs do not survive a restart")
+		return memory.New(), nil
+	}
+}
+
 // tenantNames returns the configured tenant set for the authenticator.
 func tenantNames(tenants map[string]config.TenantConfig) map[string]struct{} {
 	names := make(map[string]struct{}, len(tenants))
@@ -264,7 +330,7 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, int) {
 	fs.Usage = func() {}
 
 	var opts options
-	fs.StringVar(&opts.config, "config", "", "JSON configuration file; empty uses built-in defaults")
+	fs.StringVar(&opts.config, "config", "", "YAML configuration file (JSON also accepted); empty uses built-in defaults")
 	fs.StringVar(&opts.addr, "addr", "", "listen address; overrides server.addr")
 	fs.BoolVar(&opts.version, "version", false, "print build version and exit")
 
@@ -300,6 +366,6 @@ func printUsage(w io.Writer, fs *flag.FlagSet) {
 	fs.SetOutput(io.Discard)
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "Examples:")
-	_, _ = fmt.Fprintln(w, "  server -config config.example.json")
-	_, _ = fmt.Fprintln(w, "  SIMPLEAGENT_API_KEYS=acme:secret server -config config.example.json -addr 0.0.0.0:8080")
+	_, _ = fmt.Fprintln(w, "  server -config config.example.yaml")
+	_, _ = fmt.Fprintln(w, "  SIMPLEAGENT_API_KEYS=acme:secret server -config config.example.yaml -addr 0.0.0.0:8080")
 }

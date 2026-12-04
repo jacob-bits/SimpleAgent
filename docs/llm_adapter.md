@@ -673,5 +673,5 @@ type Completer interface {
 已同步：
 
 - [DESIGN.md](../DESIGN.md) §5.1、§5.2、§7.2、§7.4、§11、§14 与本文件保持一致；
-- `config.example.json` 未强制填写 `reasoning_effort`，这是可选字段；
+- `config.example.yaml` 未强制填写 `reasoning_effort`，这是可选字段；
 - 测试不访问真实 DeepSeek/OpenAI 服务。

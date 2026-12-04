@@ -227,6 +227,7 @@ func (t *Tool) readFile(path string) (string, error) {
 		return "", errFileTooLarge
 	}
 
+	//nolint:gosec // path 已由 resolve 限定在 allowed_root 内，并做过符号链接检查
 	f, err := os.Open(path)
 	if err != nil {
 		return "", openErr(err)

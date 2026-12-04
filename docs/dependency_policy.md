@@ -15,7 +15,7 @@
 
 倾向标准库 / 自研：
 
-- 标准库已有等价能力，差异只是 API 手感（`flag` 对比 cobra、`net/http` 对比 Web 框架、`encoding/json` 对比第三方 JSON）。
+- 标准库已有等价能力，差异只是 API 手感（`flag` 对比 cobra、`net/http` 对比 Web 框架、`encoding/json` 对比第三方 JSON）。这一条在配置栈上已被显式推翻：见 [ADR-0007](adr/0007-config-yaml-viper.md)。
 - 需要的是一小段逻辑：重试、退避、字符串处理、简单 CLI 解析。
 - 自研规模小且测试边界清晰：几百行以内，能写表驱动和 fuzz。
 - 引入会显著扩大依赖树、要求 cgo，或让 `make cross` 的交叉编译失效。
@@ -52,11 +52,17 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 只有一个模块依赖：chi（零传递依赖，MIT）。
+当前 `go.mod` 有五个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）、pgx（Postgres 驱动）与 Prometheus SDK（`/metrics`）。
 
 | 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
 | --- | --- | --- | --- |
 | `github.com/go-chi/chi/v5` | `adopted`（2026-12-03 引入，替换 Phase 1 的 ServeMux 路由） | 路由分组、`Mount`、中间件栈、URL 参数；手写要覆盖同样多的边界 | `net/http` ServeMux（中间件逐路由包一层、分组靠前缀拼接）；gin/echo（依赖树与框架耦合更重） |
+| `github.com/spf13/viper` | `adopted`（2026-12-04 引入，配置栈迁移，见 [ADR-0007](adr/0007-config-yaml-viper.md)） | YAML/JSON 读取、格式识别、默认值与文件合并、严格解码 | 只引 `gopkg.in/yaml.v3` 自写合并（首选回退）；koanf（生态较小）；继续用 stdlib JSON（无注释、每加一段手写解码） |
+| `github.com/go-viper/mapstructure/v2` | `adopted`（viper 的解码器；直接引用它的 `DecoderConfig` 才能关闭弱类型输入） | 结构体解码与未知键检查 | 不直接引用、改用 viper 默认的弱类型输入（`"4"` 会被静默接收） |
+| `github.com/jackc/pgx/v5` | `adopted`（2026-12-04 引入，Postgres store 的驱动） | 连接池、参数化查询、事务与行锁、`jsonb` 读写 | `lib/pq`（零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch）；`database/sql` + 手写连接池与重试（重复造轮子） |
+| `github.com/prometheus/client_golang` | `adopted`（2026-12-04 引入，Phase 2 第 4 步的 `/metrics`） | 指标注册表、一致性检查、Prometheus 文本格式与 `promhttp` 导出 | 手写 exposition 文本（`# HELP`/`# TYPE`、直方图分桶、转义与浮点格式都要自己维护，错了只在 scrape 时才暴露）；OpenTelemetry metrics（Phase 3 才引入，现阶段依赖树重得多） |
+
+Prometheus SDK 的提案细节：依赖树为 `beorn7/perks`、`cespare/xxhash/v2`、`prometheus/client_model`、`prometheus/common`、`prometheus/procfs`、`google.golang.org/protobuf`、`golang.org/x/sys`，许可全是 MIT / Apache-2.0 / BSD 类；纯 Go、无 cgo，`make cross` 与三个平台照常。状态直接记 `adopted` 而非先 `proposed`：候选在 2026-12-03 的[选型清单](backend/stack.md)决策 2 已确认，第 4 步设计评审再次确认；本行按 §3.1 补齐了提案内容，落地与 `go.mod` 在同一个 PR。
 
 状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
@@ -78,16 +84,16 @@
 
 ### 4.3 已决策方向（提案待登记）
 
-Postgres（单库，驱动待定）、Prometheus SDK、OpenTelemetry、OIDC（Phase 2）已由 2026-12-03 的[选型清单](backend/stack.md)决策采用，但**尚未登记为提案**。具体模块、版本、许可、依赖树与构建影响在各自提案中补齐；登记并经维护者确认前，不写 `go.mod`、不进代码。
+Postgres（pgx）与 Prometheus SDK 已按 §4.1 登记并落地。OpenTelemetry、OIDC（Phase 2）已由 2026-12-03 的[选型清单](backend/stack.md)决策采用，但**尚未登记为提案**。具体模块、版本、许可、依赖树与构建影响在各自提案中补齐；登记并经维护者确认前，不写 `go.mod`、不进代码。
 
 ## 5. 验证
 
 ```bash
-go list -m all | tail -n +2   # 每个非主模块的行都应能对应清单里的 adopted 行
+go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all   # 每个直接依赖都应能对应清单里的 adopted 行
 govulncheck ./...             # 工具装在开发机或 CI，不写进 go.mod
 ```
 
-CI 已自动核对：CI 的 Test job 遍历 `go list -m` 的每个非主模块，只要有一个在 §4 里找不到就失败。
+CI 已自动核对：Test job 遍历 `go list -m` 的每个**直接依赖**（`.Indirect` 为 false），只要有一个在 §4 里找不到就失败；传递依赖记在提案的依赖树里，不逐行登记。
 
 ## 6. 决策记录
 

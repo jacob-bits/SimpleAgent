@@ -14,7 +14,7 @@
 export OPENAI_API_KEY=...
 
 go run ./cmd/agent \
-  -config config.example.json \
+  -config config.example.yaml \
   -verbose \
   "根据 examples/notes.txt，项目代号是什么？主要风险是什么？"
 ~~~
@@ -28,10 +28,10 @@ go run ./cmd/agent \
 也可以从 stdin 提供问题：
 
 ~~~bash
-go run ./cmd/agent -config config.example.json < question.txt
+go run ./cmd/agent -config config.example.yaml < question.txt
 ~~~
 
-使用本地 OpenAI 兼容服务时，修改 `config.example.json` 中的 `llm.base_url`、`llm.model` 或通过 flag 覆盖：
+使用本地 OpenAI 兼容服务时，修改 `config.example.yaml` 中的 `llm.base_url`、`llm.model` 或通过 flag 覆盖：
 
 ~~~bash
 go run ./cmd/agent \
@@ -43,7 +43,7 @@ go run ./cmd/agent \
 
 ## 配置
 
-完整示例见 [config.example.json](config.example.json)。API Key 只从以下位置读取：
+配置文件是 YAML（`.json` 仍可读）；优先级：内置默认值 < 配置文件 < 显式 flag。完整示例见 [config.example.yaml](config.example.yaml)。API Key 只从以下位置读取：
 
 1. `llm.api_key`（不推荐写入文件）
 2. `llm.api_key_env` 指向的环境变量，默认 `OPENAI_API_KEY`
@@ -60,7 +60,7 @@ agent [flags] [question]
 
 | Flag | 说明 |
 |---|---|
-| `-config` | JSON 配置文件 |
+| `-config` | YAML 配置文件（JSON 兼容） |
 | `-base-url` / `-model` | LLM 地址与模型 |
 | `-temperature` / `-max-tokens` / `-llm-timeout` | LLM 参数 |
 | `-reasoning-effort` | 推理强度；DeepSeek 可用 `none` 关闭 thinking |
@@ -86,25 +86,24 @@ agent [flags] [question]
 同一个配置文件的 `server` 段同时驱动 `cmd/server`：
 
 ~~~bash
-go run ./cmd/server -config config.example.json
+go run ./cmd/server -config config.example.yaml
 ~~~
 
 默认监听 `127.0.0.1:8080`，可用 `-addr` 覆盖。没有配置 API Key 时，服务只监听回环地址，以 **dev-local** 模式运行：注入保留租户 `local`，只放行 `tools.allowed_root`，并在启动日志里打一条 warning。此时 `server.tenants` 会被忽略。
 
 对外提供服务需要显式配置租户根目录，再通过 `server.api_keys_env` 指向的环境变量提供 Key：
 
-~~~json
-"server": {
-  "addr": "0.0.0.0:8080",
-  "tenants": {
-    "acme": { "allowed_roots": ["/srv/acme/docs"] }
-  }
-}
+~~~yaml
+server:
+  addr: 0.0.0.0:8080
+  tenants:
+    acme:
+      allowed_roots: ["/srv/acme/docs"]
 ~~~
 
 ~~~bash
 export SIMPLEAGENT_API_KEYS="acme:secret"   # tenant:secret[,tenant:secret]
-go run ./cmd/server -config config.json
+go run ./cmd/server -config config.yaml
 ~~~
 
 一次调用的往返：
@@ -123,6 +122,16 @@ curl -sS -N -H "Authorization: Bearer secret" http://127.0.0.1:8080/v1/runs/<id>
 ~~~
 
 dev-local 模式下去掉 `Authorization` 头即可。端点、字段与错误码以 [internal/api](internal/api/) 为准；设计见 [docs/backend/phase1.md](docs/backend/phase1.md)。退出码：`0` 干净退出、`1` 服务或停机失败、`2` flag/配置/启动失败。
+
+三个不走 `/v1` 的端点：
+
+| 端点 | 用途 |
+|---|---|
+| `GET /healthz` | 进程活着就返回 200，含当前认证模式 |
+| `GET /readyz` | 500ms 内探不通 store 返回 503；停机排空期间返回 503 |
+| `GET /metrics` | Prometheus 文本格式，与主 mux 同端口、**不鉴权** |
+
+`/metrics` 由 `server.metrics_enabled` 控制（默认开；关闭时同时停止采集）。指标标签只有有界值（路由模式、状态码、关闭的枚举），不含租户或 run id。因为不鉴权，对外部署时把监听地址绑在回环或内网，不要把端口直接暴露到公网。
 
 ## 退出码
 
@@ -159,7 +168,7 @@ internal/agent/     ReAct Loop、Parser、Prompt、Observation、Trace
 internal/api/       HTTP 路由、中间件、DTO、错误映射、SSE
 internal/app/       CLI 与 server 共享的装配
 internal/cli/       flag、配置覆盖、stdin、退出码、trace 格式化
-internal/config/    配置默认值、JSON 加载与校验
+internal/config/    YAML 加载、默认值与校验
 internal/llm/       OpenAI 兼容客户端
 internal/obs/       slog JSON 日志与 request/run id
 internal/run/       run 标识、Principal、Spec、State
@@ -182,12 +191,18 @@ examples/           演示文本
 - LLM 失败不自动重试；解析失败不自动修复。
 - MCP 客户端目前只有设计文档（[docs/mcp.md](docs/mcp.md)），尚未实现；当前版本仍只内置只读 `read_file`。
 
+## 安全
+
+漏洞上报走 GitHub 的私有通道（Security → Report a vulnerability），范围与响应预期见 [SECURITY.md](SECURITY.md)。
+
 ## 设计文档
 
 - [总体设计](DESIGN.md)
 - [后端化缺口分析](docs/backend/overview.md)
 - [后端选型清单](docs/backend/stack.md)
 - [后端化前置要求（基础建设检查）](docs/backend/readiness.md)
+- [Phase 1 服务设计](docs/backend/phase1.md)
+- [Phase 2 持久化与恢复](docs/backend/phase2.md)（已实施）
 - [Parser 详细设计](docs/parser.md)
 - [LLM Adapter 详细设计](docs/llm_adapter.md)
 - [工具定义设计](docs/tool_definition.md)
