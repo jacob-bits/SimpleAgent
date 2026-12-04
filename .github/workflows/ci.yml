@@ -90,6 +90,40 @@ jobs:
       - name: go test
         run: go test -race -shuffle=on -count=1 ./...
 
+  # 集成测试：真实 Postgres，跑 store 契约与迁移；单元测试里这些用例会 skip
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: simpleagent
+          POSTGRES_PASSWORD: simpleagent
+          POSTGRES_DB: simpleagent
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U simpleagent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go test (integration)
+        env:
+          TEST_DATABASE_URL: postgres://simpleagent:simpleagent@127.0.0.1:5432/simpleagent?sslmode=disable
+        run: make test-integration
+
   # 静态检查：独立 job，失败原因可与测试区分；job 名即 ruleset required check 的 context
   lint:
     name: Lint

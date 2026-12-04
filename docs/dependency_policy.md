@@ -52,13 +52,14 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 有三个直接模块依赖：chi（零传递依赖）、viper（配置）与 mapstructure（viper 的解码器类型）。
+当前 `go.mod` 有四个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）与 pgx（Postgres 驱动）。
 
 | 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
 | --- | --- | --- | --- |
 | `github.com/go-chi/chi/v5` | `adopted`（2026-12-03 引入，替换 Phase 1 的 ServeMux 路由） | 路由分组、`Mount`、中间件栈、URL 参数；手写要覆盖同样多的边界 | `net/http` ServeMux（中间件逐路由包一层、分组靠前缀拼接）；gin/echo（依赖树与框架耦合更重） |
 | `github.com/spf13/viper` | `adopted`（2026-12-04 引入，配置栈迁移，见 [ADR-0007](adr/0007-config-yaml-viper.md)） | YAML/JSON 读取、格式识别、默认值与文件合并、严格解码 | 只引 `gopkg.in/yaml.v3` 自写合并（首选回退）；koanf（生态较小）；继续用 stdlib JSON（无注释、每加一段手写解码） |
 | `github.com/go-viper/mapstructure/v2` | `adopted`（viper 的解码器；直接引用它的 `DecoderConfig` 才能关闭弱类型输入） | 结构体解码与未知键检查 | 不直接引用、改用 viper 默认的弱类型输入（`"4"` 会被静默接收） |
+| `github.com/jackc/pgx/v5` | `adopted`（2026-12-04 引入，Postgres store 的驱动） | 连接池、参数化查询、事务与行锁、`jsonb` 读写 | `lib/pq`（零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch）；`database/sql` + 手写连接池与重试（重复造轮子） |
 
 状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 

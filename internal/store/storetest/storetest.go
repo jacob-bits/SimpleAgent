@@ -87,8 +87,13 @@ func Run(t *testing.T, newStore Factory) {
 		if got.State != run.StateSucceeded || got.Answer != "Orion" || got.Steps != 2 {
 			t.Fatalf("run after finish = %+v", got)
 		}
-		if !got.StartedAt.Equal(started) || !got.FinishedAt.Equal(finished) {
-			t.Fatalf("times = %v / %v", got.StartedAt, got.FinishedAt)
+		// Postgres keeps microseconds and the memory store keeps nanoseconds,
+		// so the assertions check "stored, close enough" rather than equality.
+		if d := got.StartedAt.Sub(started); d < -time.Millisecond || d > time.Millisecond {
+			t.Fatalf("started_at = %v, want ~%v", got.StartedAt, started)
+		}
+		if d := got.FinishedAt.Sub(finished); d < -time.Millisecond || d > time.Millisecond {
+			t.Fatalf("finished_at = %v, want ~%v", got.FinishedAt, finished)
 		}
 		if err := st.FinishRun(ctx, "run-1", out); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("second FinishRun = %v, want ErrConflict", err)

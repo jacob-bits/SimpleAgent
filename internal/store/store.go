@@ -68,17 +68,17 @@ type Outcome struct {
 // Event is one flattened trace event. It mirrors agent.Event with the error
 // reduced to a string, which is what a JSON column needs.
 type Event struct {
-	Kind        string
-	Step        int
-	Thought     string
-	Action      string
-	ActionInput string
-	Final       bool
-	Status      string
-	Observation string
-	Control     string
-	StopReason  string
-	Error       string
+	Kind        string `json:"kind"`
+	Step        int    `json:"step"`
+	Thought     string `json:"thought,omitempty"`
+	Action      string `json:"action,omitempty"`
+	ActionInput string `json:"action_input,omitempty"`
+	Final       bool   `json:"final,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Observation string `json:"observation,omitempty"`
+	Control     string `json:"control,omitempty"`
+	StopReason  string `json:"stop_reason,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // RecordedEvent is an Event with the sequence number and time the store
@@ -108,4 +108,6 @@ type Store interface {
 	Events(ctx context.Context, tenantID, id string, after int64) ([]RecordedEvent, error)
 	// Ping reports whether the store is reachable.
 	Ping(ctx context.Context) error
+	// Close releases the store's resources. The memory store has nothing to do.
+	Close(ctx context.Context) error
 }

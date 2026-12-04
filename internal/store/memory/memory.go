@@ -149,6 +149,9 @@ func (s *Store) Events(ctx context.Context, tenantID, id string, after int64) ([
 // Ping implements store.Store.
 func (s *Store) Ping(context.Context) error { return nil }
 
+// Close implements store.Store. The in-process store holds no resources.
+func (s *Store) Close(context.Context) error { return nil }
+
 func cloneRun(rec *store.Run) store.Run {
 	out := *rec
 	out.Principal = clonePrincipal(rec.Principal)

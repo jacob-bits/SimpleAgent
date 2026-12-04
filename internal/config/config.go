@@ -36,6 +36,7 @@ type Config struct {
 	Agent  AgentConfig  `json:"agent" mapstructure:"agent"`
 	Tools  ToolsConfig  `json:"tools" mapstructure:"tools"`
 	Server ServerConfig `json:"server" mapstructure:"server"`
+	Store  StoreConfig  `json:"store" mapstructure:"store"`
 }
 
 // LLMConfig configures the OpenAI-compatible Chat Completions adapter.
@@ -89,6 +90,28 @@ type TenantConfig struct {
 	AllowedRoots []string `json:"allowed_roots" mapstructure:"allowed_roots"`
 }
 
+// StoreConfig selects where runs and their events are persisted.
+type StoreConfig struct {
+	Driver   string         `json:"driver" mapstructure:"driver"`
+	Postgres PostgresConfig `json:"postgres" mapstructure:"postgres"`
+}
+
+// PostgresConfig points at the database. Secrets are never stored here:
+// dsn_env and password_env name environment variables that are resolved at
+// use time, so the config struct and its logs stay clean.
+type PostgresConfig struct {
+	DSNEnv                string `json:"dsn_env" mapstructure:"dsn_env"`
+	Host                  string `json:"host" mapstructure:"host"`
+	Port                  int    `json:"port" mapstructure:"port"`
+	Database              string `json:"database" mapstructure:"database"`
+	User                  string `json:"user" mapstructure:"user"`
+	SSLMode               string `json:"sslmode" mapstructure:"sslmode"`
+	PasswordEnv           string `json:"password_env" mapstructure:"password_env"`
+	MaxConns              int    `json:"max_conns" mapstructure:"max_conns"`
+	MinConns              int    `json:"min_conns" mapstructure:"min_conns"`
+	ConnectTimeoutSeconds int    `json:"connect_timeout_seconds" mapstructure:"connect_timeout_seconds"`
+}
+
 // reservedLocalTenant is the deployment-mode identifier used by dev-local
 // mode. It is not a tenant and must not appear in server.tenants.
 const reservedLocalTenant = "local"
@@ -129,6 +152,16 @@ func Default() *Config {
 			RunTimeoutSeconds: 120,
 			ShutdownSeconds:   15,
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
+		},
+		Store: StoreConfig{
+			Driver: "memory",
+			Postgres: PostgresConfig{
+				Host:                  "127.0.0.1",
+				Port:                  5432,
+				SSLMode:               "disable",
+				MaxConns:              8,
+				ConnectTimeoutSeconds: 5,
+			},
 		},
 	}
 }
@@ -265,6 +298,7 @@ func (c *Config) Validate() error {
 	}
 
 	c.validateServer(add)
+	c.validateStore(add)
 
 	if len(problems) == 0 {
 		return nil
@@ -316,6 +350,60 @@ func (c *Config) validateServer(add func(string, ...any)) {
 	}
 }
 
+// validateStore checks the persistence section. The database itself is not
+// contacted here: startup does that so a bad host fails before serving.
+func (c *Config) validateStore(add func(string, ...any)) {
+	s := c.Store
+	switch s.Driver {
+	case "memory":
+		return
+	case "postgres":
+	default:
+		add("store.driver must be memory or postgres, got %q", s.Driver)
+		return
+	}
+
+	pg := s.Postgres
+	if pg.MaxConns <= 0 {
+		add("store.postgres.max_conns must be > 0, got %d", pg.MaxConns)
+	}
+	if pg.MinConns < 0 {
+		add("store.postgres.min_conns must be >= 0, got %d", pg.MinConns)
+	}
+	if pg.MinConns > pg.MaxConns {
+		add("store.postgres.min_conns (%d) must be <= max_conns (%d)", pg.MinConns, pg.MaxConns)
+	}
+	if pg.ConnectTimeoutSeconds <= 0 {
+		add("store.postgres.connect_timeout_seconds must be > 0, got %d", pg.ConnectTimeoutSeconds)
+	}
+	switch pg.SSLMode {
+	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		add("store.postgres.sslmode is invalid: %q", pg.SSLMode)
+	}
+
+	// Either a DSN from the environment, or structured fields; not both.
+	if pg.DSNEnv != "" && pg.Database != "" {
+		add("store.postgres.dsn_env and database are mutually exclusive")
+		return
+	}
+	if pg.DSNEnv == "" && pg.Database == "" {
+		add("store.postgres needs dsn_env or database")
+		return
+	}
+	if pg.Database != "" {
+		if strings.TrimSpace(pg.Host) == "" {
+			add("store.postgres.host is required")
+		}
+		if pg.Port < 1 || pg.Port > 65535 {
+			add("store.postgres.port must be 1-65535, got %d", pg.Port)
+		}
+		if strings.TrimSpace(pg.User) == "" {
+			add("store.postgres.user is required")
+		}
+	}
+}
+
 // validHTTPURL reports whether raw is an absolute http/https URL with a host.
 func validHTTPURL(raw string) bool {
 	u, err := url.Parse(raw)
@@ -348,6 +436,40 @@ func (c *Config) ResolveAPIKey() string {
 // so tests do not need to mutate the real process environment.
 func (c *Config) ResolveAPIKeyWithEnv(getenv func(string) string) string {
 	return c.LLM.ResolveAPIKeyWithEnv(getenv)
+}
+
+// ResolvePostgresDSN returns the connection string using the process
+// environment. An explicit dsn_env wins; otherwise the structured fields are
+// assembled with the password read from password_env on demand.
+func (c *Config) ResolvePostgresDSN() (string, error) {
+	return c.ResolvePostgresDSNWithEnv(os.Getenv)
+}
+
+// ResolvePostgresDSNWithEnv is ResolvePostgresDSN with an injectable lookup.
+func (c *Config) ResolvePostgresDSNWithEnv(getenv func(string) string) (string, error) {
+	pg := c.Store.Postgres
+	if pg.DSNEnv != "" {
+		dsn := getenv(pg.DSNEnv)
+		if dsn == "" {
+			return "", fmt.Errorf("store.postgres.dsn_env %q is not set", pg.DSNEnv)
+		}
+		return dsn, nil
+	}
+
+	u := &url.URL{
+		Scheme: "postgres",
+		Host:   net.JoinHostPort(pg.Host, strconv.Itoa(pg.Port)),
+		Path:   "/" + pg.Database,
+	}
+	if pg.PasswordEnv != "" {
+		u.User = url.UserPassword(pg.User, getenv(pg.PasswordEnv))
+	} else {
+		u.User = url.User(pg.User)
+	}
+	query := url.Values{}
+	query.Set("sslmode", pg.SSLMode)
+	u.RawQuery = query.Encode()
+	return u.String(), nil
 }
 
 // ResolveAPIKey returns the effective API key using the process environment.

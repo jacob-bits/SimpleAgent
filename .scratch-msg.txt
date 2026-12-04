@@ -1,0 +1,20 @@
+feat(store): persist runs in Postgres
+
+Add internal/store/postgres: the same store.Store implemented on
+PostgreSQL, with the embedded 0001 migration, a schema_migrations table
+and an advisory lock so concurrent starts cannot double-apply it.
+
+The contract suite from step 1 now runs against both implementations: an
+Integration CI job starts postgres:17-alpine, and the migration plus
+contract only run with the integration build tag, so plain make test keeps
+skipping them.
+
+Configuration gains a store section: driver memory or postgres, either a
+DSN from dsn_env or structured host/database/user fields with the password
+read from password_env. cmd/server opens and migrates the store before
+listening, so a bad database fails at startup, and closes the pool on
+shutdown. The default stays memory and says so in a startup warning.
+
+Unit coverage now excludes store/postgres, whose lines only compile under
+the integration tag, and the contract package, which has no tests of its
+own; the Integration job reports the Postgres coverage separately.
