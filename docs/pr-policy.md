@@ -33,7 +33,7 @@ sync dev ─► branch ─► atomic commits ─► make check ─► push fork 
 
 - 命名 `<type>/<slug>`，需要时带 issue 编号，例如 `fix/12-symlink-escape`
 - 从最新 `dev` 切出；合并前 `git rebase origin/dev`，禁止把 `dev` merge 进分支
-- 生命周期不超过 3 天；`dev` 是唯一允许的长期集成分支，`main` 只接收发布 PR 与热修
+- 生命周期不超过 3 天；`dev` 是唯一允许的长期集成分支，`main` 只接收发布 PR 与热修。发布 PR 的 head 是一次性 `release/vX.Y.Z` 分支（原因与步骤见 [CONTRIBUTING](../CONTRIBUTING.md#发版)）
 - 热修从 `main` 切出，合并后 24 小时内 cherry-pick 回 `dev`
 - 一个分支只做一件事，对应一个 PR
 
@@ -121,7 +121,7 @@ sync dev ─► branch ─► atomic commits ─► make check ─► push fork 
 
 ### 4.2 机器门禁
 
-- 必过检查：`Test`、`Build (macos-latest)`、`Build (windows-latest)`
+- 必过检查（8 项，见两个 ruleset）：`Test`、`Test (stable)`、`Integration`、`Lint`、`Vulnerability`、`Build (macos-latest)`、`Build (windows-latest)`、`PR title`
 - `Build (macos-latest)` 只在 PR 指向 `main`（发布、热修）与手动触发时执行，其余事件由 job 级 `if` 跳过；跳过的检查计为成功，不阻塞合并（条件见 [ci.yml](../.github/workflows/ci.yml)）
 - 合并状态为 `MERGEABLE`，无冲突，且与 `main` 同步（strict 策略）
 - PR 标题符合提交规范

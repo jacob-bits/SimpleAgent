@@ -179,6 +179,18 @@ git config --local core.hooksPath .githooks
 
 ## 发版
 
-1. `dev` → `main` 的发布 PR 合并后，在 `main` 上打 tag：`git tag v0.1.0 && git push origin v0.1.0`。
-2. tag 触发 [`release.yml`](.github/workflows/release.yml)：用最新稳定 Go 构建 6 个平台的 `agent` / `server` 归档，附 `checksums.txt`，并自动生成 release notes。
-3. 版本号来自 tag（本地 `go build` 打印 `dev`）；带 `-` 的 tag（如 `v0.2.0-rc1`）标为 prerelease。
+发布 PR 的 head **不能直接用 `dev`**：`main` 上的发布提交是 squash 的，两边相对共同祖先都"新增"了同一批文件，三方合并会在同名路径上报冲突——尽管每处差异都只是 `dev` 更新（v0.2.0 就是这么撞上的）。做法是让一次性分支承载 `dev` 的树：
+
+1. 从 `main` 切分支，把树设成 `dev` 的当前内容，提交一次：
+
+   ```bash
+   git switch -c release/v0.2.0 origin/main
+   git read-tree -u --reset origin/dev           # 树 = dev，HEAD 仍是 main
+   git commit -F .scratch/release-msg.txt        # 提交信息即 main 上的发布提交
+   git diff --quiet origin/dev && echo identical # 树必须与 dev 逐字节相同
+   ```
+
+2. 开 `release/v0.2.0` → `main` 的 PR（标题符合提交规范，`PR title` 检查会校验），squash 合并后删除分支。`dev` 的历史不动：重写它违反线性历史规则，也不允许 force push 共享分支。
+3. 在 `main` 上打 annotated tag 并推送（与 `v0.1.0` / `v0.2.0` 一致）：`git tag -a v0.2.0 -F .scratch/tag-msg.txt && git push origin v0.2.0`。
+4. tag 触发 [`release.yml`](.github/workflows/release.yml)：用最新稳定 Go 构建 6 个平台的 `agent` / `server` 归档，附 `checksums.txt`，并自动生成 release notes。squash 发布下 `--generate-notes` 通常只有一条提交，发布后在 Release 页面补一段摘要（v0.2.0 已补）。
+5. 版本号来自 tag（本地 `go build` 打印 `dev`）；带 `-` 的 tag（如 `v0.2.0-rc1`）标为 prerelease。
