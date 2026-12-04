@@ -288,6 +288,7 @@ func (s *Store) FinishRun(ctx context.Context, id string, out store.Outcome) err
 	rec.StopReason = out.StopReason
 	rec.Steps = out.Steps
 	rec.Duration = out.Duration
+	rec.Usage = out.Usage
 	rec.FinishedAt = out.FinishedAt
 	delete(s.leases, id)
 	if out.Failure != nil {

@@ -259,7 +259,7 @@ func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, bool
 
 const runColumns = `id, tenant_id, principal_user, principal_scopes, status, question, answer,
 	stop_reason, steps, duration_ms, failure_code, failure_message,
-	created_at, started_at, finished_at, deadline_at`
+	created_at, started_at, finished_at, deadline_at, usage_json`
 
 // GetRun implements store.Store.
 func (s *Store) GetRun(ctx context.Context, tenantID, id string) (store.Run, error) {
@@ -284,10 +284,11 @@ func scanRun(row pgx.Row) (store.Run, error) {
 		failMsg    string
 		started    *time.Time
 		finished   *time.Time
+		usageJSON  []byte
 	)
 	err := row.Scan(&rec.ID, &rec.TenantID, &userID, &scopesJSON, &status, &rec.Question,
 		&rec.Answer, &rec.StopReason, &steps, &durationMS, &failCode, &failMsg,
-		&rec.CreatedAt, &started, &finished, &rec.Deadline)
+		&rec.CreatedAt, &started, &finished, &rec.Deadline, &usageJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Run{}, store.ErrNotFound
 	}
@@ -311,6 +312,11 @@ func scanRun(row pgx.Row) (store.Run, error) {
 	}
 	if failCode != "" {
 		rec.Failure = &store.Failure{Code: failCode, Message: failMsg}
+	}
+	if len(usageJSON) > 0 {
+		if err := json.Unmarshal(usageJSON, &rec.Usage); err != nil {
+			return store.Run{}, fmt.Errorf("postgres: scan run usage: %w", err)
+		}
 	}
 	return rec, nil
 }
@@ -505,13 +511,17 @@ func (s *Store) FinishRun(ctx context.Context, id string, out store.Outcome) err
 	if out.Failure != nil {
 		failCode, failMsg = out.Failure.Code, out.Failure.Message
 	}
+	usageJSON, err := json.Marshal(out.Usage)
+	if err != nil {
+		return fmt.Errorf("postgres: finish run: usage: %w", err)
+	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE runs
 		SET status = $2, answer = $3, stop_reason = $4, steps = $5, duration_ms = $6,
-		    failure_code = $7, failure_message = $8, finished_at = $9
+		    failure_code = $7, failure_message = $8, finished_at = $9, usage_json = $10
 		WHERE id = $1 AND status IN ('queued', 'running')`,
 		id, string(out.State), out.Answer, out.StopReason, out.Steps,
-		out.Duration.Milliseconds(), failCode, failMsg, out.FinishedAt)
+		out.Duration.Milliseconds(), failCode, failMsg, out.FinishedAt, usageJSON)
 	if err != nil {
 		return fmt.Errorf("postgres: finish run: %w", err)
 	}
