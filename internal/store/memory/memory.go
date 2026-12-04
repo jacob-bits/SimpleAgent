@@ -137,6 +137,39 @@ func (s *Store) Heartbeat(_ context.Context, id, workerID string) error {
 	return nil
 }
 
+// Reap implements store.Store.
+func (s *Store) Reap(_ context.Context, staleAfter time.Duration) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	reaped := 0
+	for id, rec := range s.runs {
+		if rec.State != run.StateRunning {
+			continue
+		}
+		held, ok := s.leases[id]
+		if !ok || now.Sub(held.at) < staleAfter {
+			continue
+		}
+		rec.State = run.StateInterrupted
+		rec.FinishedAt = now
+		rec.Failure = &store.Failure{Code: "INTERRUPTED", Message: "worker stopped heartbeating"}
+		delete(s.leases, id)
+		seq := int64(len(s.events[id]) + 1)
+		s.events[id] = append(s.events[id], store.RecordedEvent{
+			Seq: seq,
+			At:  now,
+			Event: store.Event{
+				Kind:       "stop",
+				StopReason: "interrupted",
+				Error:      "worker stopped heartbeating",
+			},
+		})
+		reaped++
+	}
+	return reaped, nil
+}
+
 // CountQueued implements store.Store.
 func (s *Store) CountQueued(context.Context) (int, error) {
 	s.mu.Lock()

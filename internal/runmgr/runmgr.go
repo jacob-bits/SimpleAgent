@@ -91,6 +91,11 @@ type Config struct {
 	// QueueTTL bounds how long a run may wait in the queue before it is closed
 	// instead of executed. Default 10m.
 	QueueTTL time.Duration
+	// StaleAfter is how old a lease may be before the reaper closes the run as
+	// interrupted. Default 3 * Heartbeat.
+	StaleAfter time.Duration
+	// ReapInterval is how often the reaper runs. Default Heartbeat.
+	ReapInterval time.Duration
 }
 
 type record struct {
@@ -160,6 +165,12 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 	if cfg.QueueTTL <= 0 {
 		cfg.QueueTTL = 10 * time.Minute
 	}
+	if cfg.StaleAfter <= 0 {
+		cfg.StaleAfter = 3 * cfg.Heartbeat
+	}
+	if cfg.ReapInterval <= 0 {
+		cfg.ReapInterval = cfg.Heartbeat
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	logger := cfg.Logger
@@ -192,11 +203,12 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 		runs:       make(map[string]*record),
 		queued:     queued,
 	}
-	m.wg.Add(cfg.MaxConcurrent + 1)
+	m.wg.Add(cfg.MaxConcurrent + 2)
 	for i := 0; i < cfg.MaxConcurrent; i++ {
 		go m.worker()
 	}
 	go m.heartbeatLoop()
+	go m.reaperLoop()
 	logger.Info("runmgr: ready", "worker_id", workerID, "queued", queued)
 	return m, nil
 }
@@ -593,6 +605,28 @@ func (m *Manager) heartbeatLoop() {
 	}
 }
 
+// reaperLoop closes runs whose worker stopped heartbeating.
+func (m *Manager) reaperLoop() {
+	defer m.wg.Done()
+	ticker := time.NewTicker(m.cfg.ReapInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stop:
+			return
+		case <-ticker.C:
+			reaped, err := m.store.Reap(m.baseCtx, m.cfg.StaleAfter)
+			if err != nil {
+				m.logger.Error("runmgr: reap", "error", err)
+				continue
+			}
+			if reaped > 0 {
+				m.logger.Warn("runmgr: interrupted runs", "count", reaped)
+			}
+		}
+	}
+}
+
 func (m *Manager) heartbeat() {
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.runs))
@@ -665,6 +699,20 @@ func (m *Manager) finish(rec *record, res agent.Result, err error) {
 		rec.Failure = &Failure{Code: failureCode(res.Reason), Message: err.Error()}
 	}
 	if serr := m.store.FinishRun(m.baseCtx, rec.ID, outcomeOf(rec)); serr != nil {
+		// Another path (the reaper) may have closed the run first. The store
+		// wins: adopt its terminal state so GET and the live record agree.
+		if errors.Is(serr, store.ErrConflict) {
+			if stored, gerr := m.store.GetRun(m.baseCtx, rec.TenantID, rec.ID); gerr == nil {
+				rec.State = stored.State
+				rec.FinishedAt = stored.FinishedAt
+				rec.Failure = nil
+				if stored.Failure != nil {
+					rec.Failure = &Failure{Code: stored.Failure.Code, Message: stored.Failure.Message}
+				}
+				m.closeSubsLocked(rec)
+				return
+			}
+		}
 		m.logger.Error("runmgr: finish run", "run_id", rec.ID, "error", serr)
 	}
 	m.closeSubsLocked(rec)

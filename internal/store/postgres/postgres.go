@@ -329,6 +329,62 @@ func (s *Store) Heartbeat(ctx context.Context, id, workerID string) error {
 	return s.missedOrConfused(ctx, id)
 }
 
+// Reap implements store.Store. Rows are locked before the update so two
+// reapers cannot close the same run, and the terminal event is written in the
+// same transaction.
+func (s *Store) Reap(ctx context.Context, staleAfter time.Duration) (int, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: reap: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	rows, err := tx.Query(ctx, `
+		WITH stale AS (
+			SELECT id FROM runs
+			WHERE status = 'running'
+			  AND heartbeat_at < now() - ($1 * interval '1 millisecond')
+			FOR UPDATE SKIP LOCKED
+		)
+		UPDATE runs
+		SET status = 'interrupted', finished_at = now(),
+		    failure_code = 'INTERRUPTED', failure_message = 'worker stopped heartbeating'
+		WHERE id IN (SELECT id FROM stale)
+		RETURNING id`, staleAfter.Milliseconds())
+	if err != nil {
+		return 0, fmt.Errorf("postgres: reap: update: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("postgres: reap: scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("postgres: reap: rows: %w", err)
+	}
+	payload, _ := json.Marshal(store.Event{
+		Kind:       "stop",
+		StopReason: "interrupted",
+		Error:      "worker stopped heartbeating",
+	})
+	for _, id := range ids {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO run_events (run_id, seq, at, kind, payload)
+			VALUES ($1, (SELECT coalesce(max(seq), 0) + 1 FROM run_events WHERE run_id = $1), now(), 'stop', $2)`, id, payload); err != nil {
+			return 0, fmt.Errorf("postgres: reap: event: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("postgres: reap: commit: %w", err)
+	}
+	return len(ids), nil
+}
+
 // CountQueued implements store.Store.
 func (s *Store) CountQueued(ctx context.Context) (int, error) {
 	var queued int

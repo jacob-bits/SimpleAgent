@@ -93,9 +93,10 @@ type TenantConfig struct {
 
 // WorkerConfig tunes queue polling and the run lease.
 type WorkerConfig struct {
-	PollIntervalMS   int `json:"poll_interval_ms" mapstructure:"poll_interval_ms"`
-	HeartbeatSeconds int `json:"heartbeat_seconds" mapstructure:"heartbeat_seconds"`
-	QueueTTLSeconds  int `json:"queue_ttl_seconds" mapstructure:"queue_ttl_seconds"`
+	PollIntervalMS    int `json:"poll_interval_ms" mapstructure:"poll_interval_ms"`
+	HeartbeatSeconds  int `json:"heartbeat_seconds" mapstructure:"heartbeat_seconds"`
+	QueueTTLSeconds   int `json:"queue_ttl_seconds" mapstructure:"queue_ttl_seconds"`
+	StaleAfterSeconds int `json:"stale_after_seconds" mapstructure:"stale_after_seconds"`
 }
 
 // StoreConfig selects where runs and their events are persisted.
@@ -162,9 +163,10 @@ func Default() *Config {
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
 		},
 		Worker: WorkerConfig{
-			PollIntervalMS:   500,
-			HeartbeatSeconds: 10,
-			QueueTTLSeconds:  600,
+			PollIntervalMS:    500,
+			HeartbeatSeconds:  10,
+			QueueTTLSeconds:   600,
+			StaleAfterSeconds: 30,
 		},
 		Store: StoreConfig{
 			Driver: "memory",
@@ -375,6 +377,10 @@ func (c *Config) validateWorker(add func(string, ...any)) {
 	}
 	if w.QueueTTLSeconds < 1 {
 		add("worker.queue_ttl_seconds must be >= 1, got %d", w.QueueTTLSeconds)
+	}
+	if w.StaleAfterSeconds < 3*w.HeartbeatSeconds {
+		add("worker.stale_after_seconds must be >= 3 * heartbeat_seconds (%d), got %d",
+			3*w.HeartbeatSeconds, w.StaleAfterSeconds)
 	}
 }
 
