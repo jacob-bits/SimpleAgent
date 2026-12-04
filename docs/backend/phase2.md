@@ -180,7 +180,7 @@ retention:
   sweep_minutes: 60
 ```
 
-> 当前接受 `llm` / `agent` / `tools` / `server` / `store` / `worker` 六段，`server.metrics_enabled` 已在第 4 步生效；`retention` 段随第 4 步（4c）加入，在那之前严格解码会把它当未知字段拒绝。
+> 当前接受 `llm` / `agent` / `tools` / `server` / `store` / `worker` / `retention` 七段。严格解码不变：这七段之外的字段仍按未知字段报错（退出码 2）。
 
 优先级（不变）：内置默认值 < 配置文件 < 显式 flag。
 

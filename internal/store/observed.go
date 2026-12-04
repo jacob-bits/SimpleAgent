@@ -74,6 +74,12 @@ func (o observed) Reap(ctx context.Context, staleAfter time.Duration) (int, erro
 	return n, err
 }
 
+func (o observed) Sweep(ctx context.Context, before time.Time) (int, error) {
+	n, err := o.Store.Sweep(ctx, before)
+	o.fail("sweep", err)
+	return n, err
+}
+
 func (o observed) CountQueued(ctx context.Context) (int, error) {
 	n, err := o.Store.CountQueued(ctx)
 	o.fail("count_queued", err)

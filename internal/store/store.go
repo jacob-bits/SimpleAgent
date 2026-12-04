@@ -49,6 +49,9 @@ type Run struct {
 	Duration   time.Duration
 	Usage      Usage
 	Failure    *Failure
+	// SweptAt marks a run whose events and prose the retention sweeper
+	// removed. Zero means the run still has its content.
+	SweptAt time.Time
 }
 
 // NewRun is the input of CreateRun. The state is always queued.
@@ -168,6 +171,11 @@ type Store interface {
 	Claim(ctx context.Context, workerID string) (Run, bool, error)
 	// Heartbeat refreshes the lease of a run the caller still owns.
 	Heartbeat(ctx context.Context, id, workerID string) error
+	// Sweep applies the retention policy to runs finished before the cutoff:
+	// it deletes their events, clears question and answer, and stamps
+	// SweptAt. The run header and the billing ledger stay. It returns how many
+	// runs it swept.
+	Sweep(ctx context.Context, before time.Time) (int, error)
 	// Reap moves running runs whose lease is older than staleAfter to
 	// interrupted and appends a terminal event for each. It returns how many
 	// runs it closed.

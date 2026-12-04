@@ -70,6 +70,10 @@ func TestDefault(t *testing.T) {
 			QueueTTLSeconds:   600,
 			StaleAfterSeconds: 30,
 		},
+		Retention: config.RetentionConfig{
+			Days:         30,
+			SweepMinutes: 60,
+		},
 		Store: config.StoreConfig{
 			Driver: "memory",
 			Postgres: config.PostgresConfig{
@@ -622,6 +626,30 @@ func TestLoadStoreSection(t *testing.T) {
 	}
 	if cfg.Store.Postgres.Port != 5432 || cfg.Store.Postgres.ConnectTimeoutSeconds != 5 {
 		t.Fatalf("defaults lost: %+v", cfg.Store.Postgres)
+	}
+}
+
+func TestRetentionValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{"no days", func(c *config.Config) { c.Retention.Days = 0 }, "retention.days"},
+		{"no sweep interval", func(c *config.Config) { c.Retention.SweepMinutes = 0 }, "retention.sweep_minutes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %q, want it to contain %q", err, tt.want)
+			}
+		})
 	}
 }
 

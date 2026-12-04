@@ -61,8 +61,10 @@ type Record struct {
 	CreatedAt  time.Time
 	StartedAt  time.Time
 	FinishedAt time.Time
-	Result     agent.Result
-	Failure    *Failure
+	// SweptAt is set once retention removed the run's events and prose.
+	SweptAt time.Time
+	Result  agent.Result
+	Failure *Failure
 }
 
 // Event is one fan-out event with its per-run sequence number.
@@ -101,6 +103,11 @@ type Config struct {
 	// Metrics receives the run, queue and store signals. Nil disables
 	// instrumentation and the queue sampler.
 	Metrics *metrics.Metrics
+	// SweepRetention is how old a finished run must be before the sweeper
+	// removes its events and prose. Zero disables sweeping.
+	SweepRetention time.Duration
+	// SweepInterval is how often the sweeper runs. Default one hour.
+	SweepInterval time.Duration
 }
 
 type record struct {
@@ -176,6 +183,9 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 	if cfg.ReapInterval <= 0 {
 		cfg.ReapInterval = cfg.Heartbeat
 	}
+	if cfg.SweepInterval <= 0 {
+		cfg.SweepInterval = time.Hour
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	logger := cfg.Logger
@@ -222,6 +232,10 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 		m.wg.Add(1)
 		go m.statsLoop()
 		m.metrics.QueueDepth(queued)
+	}
+	if cfg.SweepRetention > 0 {
+		m.wg.Add(1)
+		go m.sweepLoop()
 	}
 	logger.Info("runmgr: ready", "worker_id", workerID, "queued", queued)
 	return m, nil
@@ -437,6 +451,7 @@ func recordFromStore(r store.Run) *Record {
 		CreatedAt:  r.CreatedAt,
 		StartedAt:  r.StartedAt,
 		FinishedAt: r.FinishedAt,
+		SweptAt:    r.SweptAt,
 	}
 	rec.Result = agent.Result{
 		Answer:   r.Answer,
@@ -733,6 +748,35 @@ func (m *Manager) heartbeatLoop() {
 		case <-ticker.C:
 			m.heartbeat()
 		}
+	}
+}
+
+// sweepLoop applies the retention policy on a timer. Sweeping is best effort:
+// a failed pass is logged and the next tick retries, because nothing in the
+// request path depends on it.
+func (m *Manager) sweepLoop() {
+	defer m.wg.Done()
+	ticker := time.NewTicker(m.cfg.SweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stop:
+			return
+		case <-ticker.C:
+			m.sweep()
+		}
+	}
+}
+
+func (m *Manager) sweep() {
+	before := m.now().Add(-m.cfg.SweepRetention)
+	swept, err := m.store.Sweep(m.baseCtx, before)
+	if err != nil {
+		m.logger.Error("runmgr: sweep", "error", err)
+		return
+	}
+	if swept > 0 {
+		m.logger.Info("runmgr: swept expired runs", "count", swept)
 	}
 }
 

@@ -53,3 +53,8 @@ worker:
   heartbeat_seconds: 10
   queue_ttl_seconds: 600
   stale_after_seconds: 30
+
+# 保留期：过期 run 删事件与正文，run 头与账本保留；扫描间隔按分钟。
+retention:
+  days: 30
+  sweep_minutes: 60
