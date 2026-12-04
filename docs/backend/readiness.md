@@ -6,9 +6,9 @@
 
 ## 0. 结论
 
-P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫描、依赖清单门禁、版本号与发布流水线都已落地，集成测试分层随 Phase 2 的 Postgres store 补齐。剩下的 5 项缺失全在 P2 计划里（goleak、benchmark、nightly fuzz、.editorconfig、SECURITY.md）；另有 6 项部分达标（模块路径、配置忽略规则、CHANGELOG、安全扫描、`t.Parallel`、`-timeout` 显式化）。
+P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫描、依赖清单门禁、版本号与发布流水线都已落地，集成测试分层随 Phase 2 的 Postgres store 补齐。剩下的 4 项缺失全在 P2 计划里（goleak、benchmark、nightly fuzz、SECURITY.md）；另有 3 项部分达标（模块路径、配置忽略规则、`t.Parallel`）。
 
-59 项检查：**48 项达标 / 6 项部分达标 / 5 项缺失**（缺失项都是 P2）。
+59 项检查：**52 项达标 / 3 项部分达标 / 4 项缺失**。
 
 ## 1. 与后端化的关系
 
@@ -18,7 +18,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 
 ## 2. 检查结果
 
-### 2.1 项目骨架（8 项：4 ✅ / 3 ⚠️ / 1 ❌）
+### 2.1 项目骨架（8 项：6 ✅ / 2 ⚠️）
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
@@ -27,9 +27,9 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | A3 | Makefile | ✅ | check / fmt / fix / vet / build / test / cross，与 CI 命令同源 |
 | A4 | .gitignore | ⚠️ | 覆盖 `*.out`、`.env`、`.agent/`、`.scratch/`、`/dist/`；但配置示例已迁 YAML，规则仍只写 `config.json`，本地 `config.yaml` 若填了 `llm.api_key` 会被跟踪（缺一行 `config.yaml`） |
 | A5 | .golangci.yml | ✅ | 根目录配置在；linter 集合与版本见 [dependency_policy](../dependency_policy.md) §4.2 |
-| A6 | .editorconfig | ❌ | 无；纯 Go 项目影响小 |
+| A6 | .editorconfig | ✅ | 根目录：UTF-8、LF、结尾换行、去尾随空白；Go 与 Makefile 用 tab，YAML/JSON/MD 用 2 空格 |
 | A7 | LICENSE | ✅ | MIT，见 [LICENSE](../../LICENSE) |
-| A8 | 版本号 / CHANGELOG | ⚠️ | `-version` + ldflags + release workflow 已就绪；`v0.1.0` 已打（tag 指向 `62b488f`）；CHANGELOG 未建 |
+| A8 | 版本号 / 变更记录可追溯 | ✅ | `-version` + ldflags + release workflow；`v0.1.0` 已打（tag 指向 `62b488f`）。变更记录由 GitHub Release 的 `--generate-notes` 生成，不再维护第二份 CHANGELOG；输入是 PR 标题，标题由 CI 的 `PR title` job 校验（已进 ruleset） |
 
 ### 2.2 工具链（3 项：3 ✅）
 
@@ -39,16 +39,16 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | B2 | 本地与 CI 工具链一致 | ✅ | 下限由 `go.mod` 决定，CI 的 `Test` job 按它安装；本地任意 ≥ 下限的 Go 都可，CI 两端都有覆盖 |
 | B3 | 新版本兼容性验证 | ✅ | CI 双档：`Test` 跑下限，`Test (stable)` 跑最新稳定版 |
 
-### 2.3 代码质量门禁（4 项：3 ✅ / 1 ⚠️）
+### 2.3 代码质量门禁（4 项：4 ✅）
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
 | C1 | gofmt | ✅ | Makefile + CI；实测 `gofmt -l .` 为空 |
 | C2 | go vet | ✅ | Makefile + CI（含 mac/win）；实测通过 |
 | C3 | golangci-lint | ✅ | `make lint` + CI 的 Lint job，版本固定 v2.15.0 |
-| C4 | 安全 / 额外静态分析 | ⚠️ | govulncheck 已进 CI（见 E7）；`staticcheck` 由 golangci-lint 的 `standard` 集提供；gosec / CodeQL 仍未接入 |
+| C4 | 安全 / 额外静态分析 | ✅ | govulncheck（E7）、`staticcheck`（`standard` 集）、gosec（v2.15 内置）三层；gosec 基线 14 条逐条处理：修 8 条（G115 ×3、G301/G306 ×5），6 条带理由的 `//nolint:gosec`（G304 ×3、G101 ×3），无整类排除；`nolintlint` 已强制理由与具体 linter。CodeQL 未启用：public 仓库不消耗 Actions 分钟，真实成本是 default setup 的首次全量扫描与额外 check，当前收益低于 gosec |
 
-### 2.4 测试（13 项：8 ✅ / 2 ⚠️ / 3 ❌）
+### 2.4 测试（13 项：9 ✅ / 1 ⚠️ / 3 ❌）
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
@@ -63,7 +63,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | D9 | benchmark | ❌ | 0 个 |
 | D10 | goroutine 泄漏检测 | ❌ | 无 goleak，全仓库无 `TestMain` |
 | D11 | `t.Parallel()` | ⚠️ | 0 处；纯内存单测尚可，并发测试阶段会需要 |
-| D12 | 显式 `-timeout` | ⚠️ | 用默认 10 分钟，CI job 也是 10 分钟，容易撞线 |
+| D12 | 显式 `-timeout` | ✅ | `make test` 用 `-timeout=120s`，`make test-integration` 用 `-timeout=300s`；CI 的 Test job 改调 `make test`（本地与 CI 同源），stable 档显式 `-timeout=120s` |
 | D13 | 集成测试分层 | ✅ | `//go:build integration` + `TEST_DATABASE_URL`；CI 的 Integration job 起 `postgres:17-alpine`，`make test-integration` 跑 store 契约与 server 用例 |
 
 ### 2.5 CI/CD（13 项：13 ✅）
@@ -149,4 +149,5 @@ gh api repos/jacob-bits/SimpleAgent/rulesets --jq '.[] | {name, enforcement}'
 - 重跑后更新日期、各表结论与 §0 的统计数字；已修复项保留在表中改标 ✅，并删除对应优先级条目。
 - 更正记录：2026-12-03 修正 E9。此前用 classic protection API 查询，ruleset 保护不体现在该端点，误判为未受保护；同时同步 G3/G12、统计数字与 P0 列表。
 - 更正记录：2026-12-04 重跑。P0/P1 全部完成（lint、LICENSE、覆盖率门槛、govulncheck、Dependabot、版本号、发布流水线、Go 版本策略、chi 与依赖清单门禁），统计从 33/6/20 变为 48/6/5；同步 A1/A5/A7/C3/C4/D5/E6、各节小计、§3 与 §4。
+- 更正记录：2026-12-04 第三次重跑（关闭低成本项）。A6 加 `.editorconfig` ❌→✅；D12 显式 `-timeout` ⚠️→✅（`make test` 120s、集成 300s，CI 的 Test job 改调 `make test`）；C4 启用 gosec ⚠️→✅（14 条基线逐条处理：修 8、带理由 nolint 6，无整类排除；`nolintlint` 强制理由与具体 linter）；A8 改为「版本号 / 变更记录可追溯」并 ⚠️→✅——变更记录由 GitHub Release 自动生成，前提是 PR 标题合规，新增 CI 的 `PR title` job 校验并进 ruleset。统计 48/6/5 → 52/3/4。
 - 更正记录：2026-12-04 第二次重跑（Phase 2 落地后）。D13 集成测试分层 ⚠️→✅；E9 补上 Integration（本表此前只列 6 项，ruleset 实际要求 7 项）；A8 记录 `v0.1.0` 已打；A4 新发现 `config.yaml` 未忽略（⚠️）；C4 更正 staticcheck 已由 `standard` 集覆盖；D1/D2/D5 换成当前实测（279 Test / 43 文件 / 79 `t.Run` / 总覆盖 90.20%）；E1 补 `dev` 触发；F5 补两项关闭的安全增强；G3/G12 补 phase1/phase2。总计仍为 48/6/5（A4 ✅→⚠️ 与 D13 ⚠️→✅ 相互抵消）。

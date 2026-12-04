@@ -6,6 +6,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -446,7 +447,7 @@ func Run(t *testing.T, newStore Factory) {
 		errs := make(chan error, workers)
 		for i := 0; i < workers; i++ {
 			go func(n int) {
-				rec, ok, err := st.Claim(ctx, "worker-"+string(rune('a'+n)))
+				rec, ok, err := st.Claim(ctx, fmt.Sprintf("worker-%d", n))
 				if err != nil {
 					errs <- err
 					return

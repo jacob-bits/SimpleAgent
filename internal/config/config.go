@@ -125,8 +125,8 @@ type PostgresConfig struct {
 	User                  string `json:"user" mapstructure:"user"`
 	SSLMode               string `json:"sslmode" mapstructure:"sslmode"`
 	PasswordEnv           string `json:"password_env" mapstructure:"password_env"`
-	MaxConns              int    `json:"max_conns" mapstructure:"max_conns"`
-	MinConns              int    `json:"min_conns" mapstructure:"min_conns"`
+	MaxConns              int32  `json:"max_conns" mapstructure:"max_conns"`
+	MinConns              int32  `json:"min_conns" mapstructure:"min_conns"`
 	ConnectTimeoutSeconds int    `json:"connect_timeout_seconds" mapstructure:"connect_timeout_seconds"`
 }
 
@@ -140,7 +140,7 @@ var tenantNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 // The returned value is fully populated and passes Validate.
 func Default() *Config {
 	return &Config{
-		LLM: LLMConfig{
+		LLM: LLMConfig{ //nolint:gosec // 默认值不含密钥；key 由 llm.api_key_env 指向的变量提供
 			BaseURL:        "https://api.openai.com/v1",
 			APIKey:         "",
 			APIKeyEnv:      "OPENAI_API_KEY",
@@ -227,6 +227,7 @@ func Load(path string) (*Config, error) {
 // that is not a mapping are rejected rather than silently ignored. Fields
 // omitted from the file keep their default value.
 func decodeFile(path string, cfg *Config) error {
+	//nolint:gosec // -config 就是操作者指定的文件路径，读它正是这个函数的职责
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read file: %w", err)

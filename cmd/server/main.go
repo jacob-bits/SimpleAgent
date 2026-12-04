@@ -247,8 +247,8 @@ func openStore(ctx context.Context, cfg *config.Config, logger *slog.Logger) (st
 		}
 		st, err := postgres.Open(ctx, postgres.Config{
 			DSN:            dsn,
-			MaxConns:       int32(cfg.Store.Postgres.MaxConns),
-			MinConns:       int32(cfg.Store.Postgres.MinConns),
+			MaxConns:       cfg.Store.Postgres.MaxConns,
+			MinConns:       cfg.Store.Postgres.MinConns,
 			ConnectTimeout: time.Duration(cfg.Store.Postgres.ConnectTimeoutSeconds) * time.Second,
 		})
 		if err != nil {

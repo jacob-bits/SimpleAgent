@@ -3,6 +3,10 @@
 GO   ?= go
 PKGS := ./...
 
+# 测试超时：显式写死，挂住时按分钟失败，而不是撞上 CI job 的 10 分钟上限。
+TEST_TIMEOUT        ?= 120s
+INTEGRATION_TIMEOUT ?= 300s
+
 # 覆盖率门槛（百分比）。调低要在 PR 里写清理由。
 COVER_MIN    ?= 90
 READFILE_MIN ?= 85
@@ -47,7 +51,7 @@ build:
 	$(GO) build $(PKGS)
 
 test:
-	$(GO) test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out $(PKGS)
+	$(GO) test -timeout=$(TEST_TIMEOUT) -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out $(PKGS)
 
 # 读 test 产出的 coverage.out。单包覆盖率自己按语句数加权：go tool cover 只给
 # 总覆盖率和每个函数的值，没有单包的加权结果。
@@ -65,7 +69,7 @@ cover:
 # 集成测试：需要 TEST_DATABASE_URL 指向一个可清空的 Postgres；
 # 这些用例带 integration 构建标签，普通 make test 不会跑。
 test-integration:
-	$(GO) test -race -count=1 -cover -tags=integration ./cmd/server/ ./internal/store/postgres/
+	$(GO) test -timeout=$(INTEGRATION_TIMEOUT) -race -count=1 -cover -tags=integration ./cmd/server/ ./internal/store/postgres/
 
 # 发布产物：每个平台一个归档，内含 agent 与 server；不参与 make check
 dist:

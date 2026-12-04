@@ -32,7 +32,7 @@ func writeConfigFile(t *testing.T, name, body string) string {
 
 func TestDefault(t *testing.T) {
 	want := &config.Config{
-		LLM: config.LLMConfig{
+		LLM: config.LLMConfig{ //nolint:gosec // 期望值里的空 APIKey 是默认配置，不是凭据
 			BaseURL:        "https://api.openai.com/v1",
 			APIKey:         "",
 			APIKeyEnv:      "OPENAI_API_KEY",
@@ -598,6 +598,7 @@ func TestResolvePostgresDSN(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolvePostgresDSNWithEnv: %v", err)
 	}
+	//nolint:gosec // 测试用的假 DSN，验证密码只从环境变量解析
 	want := "postgres://agent:s3cret@db.internal:6543/simpleagent?sslmode=require"
 	if dsn != want {
 		t.Fatalf("dsn = %q, want %q", dsn, want)
