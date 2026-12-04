@@ -112,6 +112,64 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("settled usage becomes one ledger row", func(t *testing.T) {
+		st := newStore(t)
+		mustCreate(t, st, "run-1", "acme")
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		finishedAt := time.Now().Truncate(time.Microsecond)
+		out := store.Outcome{
+			State:      run.StateSucceeded,
+			Usage:      store.Usage{Prompt: 10, Completion: 5, Total: 15},
+			FinishedAt: finishedAt,
+		}
+		if err := st.FinishRun(ctx, "run-1", out); err != nil {
+			t.Fatalf("FinishRun: %v", err)
+		}
+		entries, err := st.Ledger(ctx, "acme", "run-1")
+		if err != nil {
+			t.Fatalf("Ledger: %v", err)
+		}
+		if len(entries) != 1 {
+			t.Fatalf("ledger = %+v, want one row", entries)
+		}
+		entry := entries[0]
+		if entry.Kind != "llm" || entry.EntryType != "settle" || entry.Quantity != 15 || entry.Unit != "token" || entry.CostFen != 0 {
+			t.Fatalf("ledger entry = %+v", entry)
+		}
+		if !entry.At.Equal(finishedAt) {
+			t.Fatalf("ledger at = %v, want %v", entry.At, finishedAt)
+		}
+
+		// A rejected second finish settles nothing more.
+		if err := st.FinishRun(ctx, "run-1", out); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("second FinishRun = %v, want ErrConflict", err)
+		}
+		if entries, err := st.Ledger(ctx, "acme", "run-1"); err != nil || len(entries) != 1 {
+			t.Fatalf("ledger after conflict = %+v, %v; want one row", entries, err)
+		}
+
+		// A run that used no tokens settles nothing.
+		mustCreate(t, st, "run-2", "acme")
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		if err := st.FinishRun(ctx, "run-2", store.Outcome{State: run.StateCanceled, FinishedAt: finishedAt}); err != nil {
+			t.Fatalf("FinishRun(canceled): %v", err)
+		}
+		if entries, err := st.Ledger(ctx, "acme", "run-2"); err != nil || len(entries) != 0 {
+			t.Fatalf("ledger of an unused run = %+v, %v; want none", entries, err)
+		}
+
+		if _, err := st.Ledger(ctx, "beta", "run-1"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("cross-tenant Ledger = %v, want ErrNotFound", err)
+		}
+		if _, err := st.Ledger(ctx, "acme", "missing"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("Ledger(missing) = %v, want ErrNotFound", err)
+		}
+	})
+
 	t.Run("heartbeat belongs to the claimer", func(t *testing.T) {
 		st := newStore(t)
 		mustCreate(t, st, "run-1", "acme")
