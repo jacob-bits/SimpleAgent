@@ -29,6 +29,8 @@ server:
   run_timeout_seconds: 120
   shutdown_seconds: 15
   api_keys_env: SIMPLEAGENT_API_KEYS
+  # /metrics 与主 mux 同端口、不鉴权；关掉它同时关闭进程内指标采集。
+  metrics_enabled: true
 
 # 运行态持久化：memory 重启即丢（本地默认）；postgres 需要先建库。
 store:
