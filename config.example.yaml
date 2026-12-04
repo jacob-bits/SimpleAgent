@@ -50,3 +50,4 @@ worker:
   poll_interval_ms: 500
   heartbeat_seconds: 10
   queue_ttl_seconds: 600
+  stale_after_seconds: 30

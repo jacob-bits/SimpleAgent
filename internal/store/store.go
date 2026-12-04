@@ -121,6 +121,10 @@ type Store interface {
 	Claim(ctx context.Context, workerID string) (Run, bool, error)
 	// Heartbeat refreshes the lease of a run the caller still owns.
 	Heartbeat(ctx context.Context, id, workerID string) error
+	// Reap moves running runs whose lease is older than staleAfter to
+	// interrupted and appends a terminal event for each. It returns how many
+	// runs it closed.
+	Reap(ctx context.Context, staleAfter time.Duration) (int, error)
 	// CountQueued reports how many runs are waiting, for admission control.
 	CountQueued(ctx context.Context) (int, error)
 	// CancelQueued moves a still-queued run to canceled. The bool reports
