@@ -38,27 +38,26 @@
 ## 2. 包结构
 
 ~~~text
-internal/store/          接口 + 契约测试
+internal/store/          接口
+internal/store/storetest/ 契约测试（各实现共用）
 internal/store/memory/   进程内实现（测试与 dev-local）
 internal/store/postgres/ pgx 实现、SQL、迁移嵌入
 migrations/              0001_init.sql 起
 ~~~
 
-依赖方向：`api → runmgr → store → postgres`；`store` 不依赖 `agent`（事件用 `runmgr.Event` 的 DTO 形状，避免把 `agent.Event` 的 `error` 字段带进库）。
+依赖方向：`api → runmgr → store → postgres`；`store` 不依赖 `agent`（事件用 `store.Event` 的扁平结构，`agent.Event` 的 `error` 字段落库前会变成字符串）。
 
-## 3. 依赖提案（按依赖政策 §3 登记为 `proposed`）
+## 3. 依赖
 
-| 模块 | 版本 | `go` 指令 | 许可 | 依赖树 | 用途 |
-|---|---|---|---|---|---|
-| `github.com/jackc/pgx/v5` | `v5.13.0` | 1.25 | MIT | 6 个直接（pgpassfile / pgservicefile / puddle / x/sync / x/text），无 cgo | Postgres 驱动、连接池、`LISTEN/NOTIFY` |
-| `github.com/prometheus/client_golang` | `v1.25.0` | 1.26 | Apache-2.0 | 约 15 个（common / procfs / protobuf / xxhash / compress 等） | `/metrics` 暴露 |
-| `github.com/spf13/viper` | `v1.21.0` | 1.23 | MIT | 17 个直接（多数仅测试用），运行时约 10 个 | 配置读取、格式识别与层级合并；见 [ADR-0007](../adr/0007-config-yaml-viper.md) |
+本阶段新增两个模块：**pgx**（Postgres 驱动，第 2 步已落地）与 **Prometheus SDK**（`/metrics`，第 4 步）。**viper** 在第 0 步的配置栈迁移里已引入，理由与边界见 [ADR-0007](../adr/0007-config-yaml-viper.md)。
 
-viper 的维护状态不满足依赖政策 §2「近 12 个月有发布或提交」：最近发布 2025-09、最近提交 2025-10。按该条目的例外条款登记，理由写在 ADR-0007——配置层功能稳定、上游仍在处理 issue。这是本阶段**唯一**带例外的依赖，复评触发点是出现安全问题。
+版本只写 [stack.md](stack.md) §10；登记状态、依赖树与许可证在 [dependency_policy.md](../dependency_policy.md) §4。这里只记取舍理由。
+
+viper 的维护状态不满足依赖政策 §2「近 12 个月有发布或提交」：最近发布 2025-09、最近提交 2025-10。按该条目的例外条款登记——配置层功能稳定、上游仍在处理 issue。这是本阶段**唯一**带例外的依赖，复评触发点是出现安全问题。
 
 不引入的候选：
 
-- **lib/pq v1.12.3**：零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch，维护节奏慢于 pgx。否决。
+- **lib/pq**：零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch，维护节奏慢于 pgx。否决。
 - **goose / golang-migrate**：只要 `embed` + 版本表 + advisory lock，约 80 行；引入它们会带来一条比迁移逻辑本身大得多的依赖树。否决。
 - **testcontainers-go**：集成测试用 CI 的 Postgres service + `TEST_DATABASE_URL` 即可。否决。
 - **只引 `gopkg.in/yaml.v3` 自写合并**：依赖最小，但合并与覆盖逻辑要自己写并测试；如果将来要砍掉 viper，这是首选回退。当前否决。
@@ -68,109 +67,23 @@ viper 的维护状态不满足依赖政策 §2「近 12 个月有发布或提交
 
 ## 4. 数据模型
 
-~~~sql
-CREATE TABLE runs (
-    id            text PRIMARY KEY,
-    tenant_id     text NOT NULL,
-    principal_id  text NOT NULL,
-    status        text NOT NULL,            -- queued|running|succeeded|failed|canceled|interrupted
-    question      text,
-    answer        text,
-    stop_reason   text,
-    spec_json     jsonb NOT NULL,
-    usage_json    jsonb,
-    cost_fen      bigint NOT NULL DEFAULT 0,
-    worker_id     text,
-    heartbeat_at  timestamptz,
-    created_at    timestamptz NOT NULL,
-    started_at    timestamptz,
-    finished_at   timestamptz
-);
-CREATE INDEX runs_queue_idx ON runs (created_at) WHERE status = 'queued';
-CREATE INDEX runs_stale_idx ON runs (heartbeat_at) WHERE status = 'running';
-
-CREATE TABLE run_events (
-    run_id     text NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-    seq        bigint NOT NULL,
-    type       text NOT NULL,
-    at         timestamptz NOT NULL,
-    payload    jsonb NOT NULL,
-    PRIMARY KEY (run_id, seq)
-);
-
-CREATE TABLE tool_invocations (
-    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    run_id     text NOT NULL REFERENCES runs (id) ON DELETE CASCADE,
-    step       int NOT NULL,
-    tool       text NOT NULL,
-    input_digest text NOT NULL,             -- 只存摘要，不存原文
-    status     text NOT NULL,
-    duration_ms int NOT NULL,
-    cost_fen   bigint NOT NULL DEFAULT 0,
-    error_code text,
-    at         timestamptz NOT NULL
-);
-
-CREATE TABLE usage_ledger (
-    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id  text NOT NULL,
-    run_id     text NOT NULL,               -- 不设外键：账本不随 run 清理
-    kind       text NOT NULL,               -- llm|tool
-    entry_type text NOT NULL DEFAULT 'settle', -- hold|settle，本阶段只写 settle
-    quantity   bigint NOT NULL,
-    unit       text NOT NULL,               -- token|call
-    cost_fen   bigint NOT NULL,
-    at         timestamptz NOT NULL
-);
-CREATE INDEX usage_ledger_tenant_idx ON usage_ledger (tenant_id, at);
-
-CREATE TABLE idempotency_keys (
-    tenant_id    text NOT NULL,
-    key          text NOT NULL,
-    request_hash text NOT NULL,
-    run_id       text NOT NULL,
-    created_at   timestamptz NOT NULL,
-    PRIMARY KEY (tenant_id, key)
-);
-
-CREATE TABLE schema_migrations (
-    version    int PRIMARY KEY,
-    name       text NOT NULL,
-    applied_at timestamptz NOT NULL
-);
-~~~
+Schema 的正文是 [migrations/0001_init.sql](../../migrations/0001_init.sql)；`schema_migrations`、advisory lock 与迁移顺序由 [internal/store/postgres](../../internal/store/postgres/postgres.go) 维护。本节只写代码不会自己说明的部分。
 
 规则：
 
 - **事件表是账本，状态表是缓存**：每次状态迁移与事件追加在同一个事务里；
-- `seq` 在事务内分配（`INSERT ... SELECT coalesce(max(seq), 0) + 1`），`(run_id, seq)` 唯一约束兜底；
-- `interrupted` 是**终态**：进程崩溃由 reaper 写入，不会回到 `running`；
-- 账本不设外键，保留期清理不删它。
+- `seq` 在事务内分配（`SELECT … FOR UPDATE` 锁住 run 行 + `coalesce(max(seq), 0) + 1`），`(run_id, seq)` 唯一约束兜底；
+- `interrupted` 是**终态**（第 3 步加入）：进程崩溃由 reaper 写入，不会回到 `running`；
+- 账本不设外键：保留期清理不删账本，计费行要活过 run 本身；
+- 事件载荷与 principal scopes 用 `jsonb`；状态迁移未命中时区分「run 不存在」与「状态不对」。
 
 ## 5. Store 接口
 
-~~~go
-type Store interface {
-    Create(ctx context.Context, n NewRun) (Run, error)            // 含幂等键，同一事务
-    Claim(ctx context.Context, workerID string) (Run, bool, error) // SKIP LOCKED
-    Heartbeat(ctx context.Context, runID, workerID string) error
-    Reap(ctx context.Context, staleAfter time.Duration) (int, error)
+接口正文是 [internal/store/store.go](../../internal/store/store.go)。当前（第 1–2 步）是 8 个方法：`CreateRun` / `GetRun` / `StartRun` / `FinishRun` / `AppendEvent` / `Events` / `Ping` / `Close`。
 
-    AppendEvent(ctx context.Context, runID string, ev Event) (int64, error)
-    Finish(ctx context.Context, runID string, out Outcome) error   // 状态 + 事件，同一事务
-    Cancel(ctx context.Context, tenantID, runID string) error
+第 3–4 步会在同一接口上追加：`Claim`（`SKIP LOCKED` 抢占，落地后取代 `StartRun`）、`Heartbeat`、`Reap`、`Cancel`、`List`、`RecordUsage`、`Sweep`。加方法时同步本节与契约测试。
 
-    Get(ctx context.Context, tenantID, runID string) (Run, error)
-    List(ctx context.Context, tenantID string, q ListQuery) ([]Run, string, error)
-    Events(ctx context.Context, tenantID, runID string, after int64) ([]Event, error)
-
-    RecordUsage(ctx context.Context, u Usage) error
-    Sweep(ctx context.Context, before time.Time) (int, error)
-    Ping(ctx context.Context) error
-}
-~~~
-
-设计取向：**不暴露事务**。每个方法是一个完整意图，事务边界留在实现里；调用方写不出「半步提交」。memory 实现用一把锁 + 内存表，语义与 postgres 实现一致。
+设计取向：**不暴露事务**。每个方法是一个完整意图，事务边界留在实现里；调用方写不出「半步提交」。memory 与 postgres 两个实现都必须通过 [internal/store/storetest](../../internal/store/storetest/storetest.go) 的同一套契约。
 
 ## 6. 编排改造
 
@@ -267,6 +180,8 @@ retention:
   sweep_minutes: 60
 ```
 
+> 当前只接受 `llm` / `agent` / `tools` / `server` / `store` 五段。`worker` / `retention` / `server.metrics_enabled` 随第 3–4 步加入；严格解码现在会把它们当未知字段拒绝。
+
 优先级（不变）：内置默认值 < 配置文件 < 显式 flag。
 
 规则：
@@ -309,6 +224,8 @@ retention:
 3. 队列租约 / 心跳 / reaper / `interrupted` + 幂等键。
 4. 结算账本 + `/metrics` + 保留期 sweeper + `/readyz` 探活。
 5. 文档收口：stack / readiness 更新、phase2 从设计稿转已实施。
+
+第 0–2 步已落地；第 3–5 步未开始。
 
 ## 14. 已决事项（2026-12-04）
 
