@@ -24,6 +24,12 @@ type Store struct {
 	runs   map[string]*store.Run
 	events map[string][]store.RecordedEvent
 	leases map[string]lease
+	idem   map[string]idemEntry
+}
+
+type idemEntry struct {
+	hash  string
+	runID string
 }
 
 // New returns an empty store that timestamps events with time.Now.
@@ -39,18 +45,32 @@ func NewWithClock(now func() time.Time) *Store {
 		runs:   make(map[string]*store.Run),
 		events: make(map[string][]store.RecordedEvent),
 		leases: make(map[string]lease),
+		idem:   make(map[string]idemEntry),
 	}
 }
 
 // CreateRun implements store.Store.
-func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, error) {
+func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return store.Run{}, err
+		return store.Run{}, false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	key := in.TenantID + "\x00" + in.IdempotencyKey
+	if in.IdempotencyKey != "" {
+		if entry, ok := s.idem[key]; ok {
+			if entry.hash != in.RequestHash {
+				return store.Run{}, false, store.ErrIdempotencyConflict
+			}
+			rec, ok := s.runs[entry.runID]
+			if !ok {
+				return store.Run{}, false, store.ErrNotFound
+			}
+			return cloneRun(rec), true, nil
+		}
+	}
 	if _, exists := s.runs[in.ID]; exists {
-		return store.Run{}, store.ErrConflict
+		return store.Run{}, false, store.ErrConflict
 	}
 	rec := store.Run{
 		ID:        in.ID,
@@ -62,7 +82,10 @@ func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, erro
 		Deadline:  in.Deadline,
 	}
 	s.runs[in.ID] = &rec
-	return cloneRun(&rec), nil
+	if in.IdempotencyKey != "" {
+		s.idem[key] = idemEntry{hash: in.RequestHash, runID: in.ID}
+	}
+	return cloneRun(&rec), false, nil
 }
 
 // GetRun implements store.Store. A run of another tenant is reported as

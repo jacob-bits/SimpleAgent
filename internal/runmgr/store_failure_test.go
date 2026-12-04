@@ -25,9 +25,9 @@ type failingStore struct {
 	appendErr error
 }
 
-func (f *failingStore) CreateRun(ctx context.Context, in store.NewRun) (store.Run, error) {
+func (f *failingStore) CreateRun(ctx context.Context, in store.NewRun) (store.Run, bool, error) {
 	if f.createErr != nil {
-		return store.Run{}, f.createErr
+		return store.Run{}, false, f.createErr
 	}
 	return f.Store.CreateRun(ctx, in)
 }

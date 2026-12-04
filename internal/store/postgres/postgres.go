@@ -185,26 +185,66 @@ func migrationVersion(name string) (int64, error) {
 	return version, nil
 }
 
-// CreateRun implements store.Store.
-func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, error) {
+// CreateRun implements store.Store. The key row and the run row commit
+// together, so a repeated key never leaves a second run behind.
+func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, bool, error) {
 	scopes := in.Principal.Scopes
 	if scopes == nil {
 		scopes = []string{}
 	}
 	scopesJSON, err := json.Marshal(scopes)
 	if err != nil {
-		return store.Run{}, fmt.Errorf("postgres: create run: scopes: %w", err)
+		return store.Run{}, false, fmt.Errorf("postgres: create run: scopes: %w", err)
 	}
-	_, err = s.pool.Exec(ctx, `
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return store.Run{}, false, fmt.Errorf("postgres: create run: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	if in.IdempotencyKey != "" {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO idempotency_keys (tenant_id, key, request_hash, run_id, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (tenant_id, key) DO NOTHING`,
+			in.TenantID, in.IdempotencyKey, in.RequestHash, in.ID, in.CreatedAt)
+		if err != nil {
+			return store.Run{}, false, fmt.Errorf("postgres: create run: key: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			var hash, runID string
+			err := tx.QueryRow(ctx,
+				"SELECT request_hash, run_id FROM idempotency_keys WHERE tenant_id = $1 AND key = $2",
+				in.TenantID, in.IdempotencyKey).Scan(&hash, &runID)
+			if err != nil {
+				return store.Run{}, false, fmt.Errorf("postgres: create run: read key: %w", err)
+			}
+			if hash != in.RequestHash {
+				return store.Run{}, false, store.ErrIdempotencyConflict
+			}
+			_ = tx.Rollback(ctx)
+			rec, err := s.GetRun(ctx, in.TenantID, runID)
+			if err != nil {
+				return store.Run{}, false, err
+			}
+			return rec, true, nil
+		}
+	}
+
+	_, err = tx.Exec(ctx, `
 		INSERT INTO runs (id, tenant_id, principal_user, principal_scopes, status, question, created_at, deadline_at)
 		VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7)`,
 		in.ID, in.TenantID, in.Principal.UserID, scopesJSON, in.Question, in.CreatedAt, in.Deadline)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return store.Run{}, store.ErrConflict
+			return store.Run{}, false, store.ErrConflict
 		}
-		return store.Run{}, fmt.Errorf("postgres: create run: %w", err)
+		return store.Run{}, false, fmt.Errorf("postgres: create run: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return store.Run{}, false, fmt.Errorf("postgres: create run: commit: %w", err)
 	}
 	return store.Run{
 		ID:        in.ID,
@@ -214,7 +254,7 @@ func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, erro
 		Question:  in.Question,
 		CreatedAt: in.CreatedAt,
 		Deadline:  in.Deadline,
-	}, nil
+	}, false, nil
 }
 
 const runColumns = `id, tenant_id, principal_user, principal_scopes, status, question, answer,
