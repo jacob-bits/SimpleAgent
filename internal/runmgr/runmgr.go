@@ -26,7 +26,19 @@ var (
 	ErrUnknownTenant = errors.New("runmgr: unknown tenant")
 	ErrEmptyQuestion = errors.New("runmgr: question is empty")
 	ErrClosed        = errors.New("runmgr: manager is closed")
+	// ErrStoreUnavailable wraps a store failure the client is waiting on, so
+	// the API can answer 503 instead of blaming the request.
+	ErrStoreUnavailable = errors.New("runmgr: store is unavailable")
 )
+
+// storeFailure marks a store error as an availability problem while keeping
+// the original error in the chain for the logs.
+func storeFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
+}
 
 // Runner is the minimal Agent dependency: one run in, one result out.
 type Runner interface {
@@ -296,7 +308,10 @@ func (m *Manager) StartKeyed(ctx context.Context, req Request, key, hash string)
 	})
 	if err != nil {
 		m.release()
-		return nil, false, err
+		if errors.Is(err, store.ErrIdempotencyConflict) || errors.Is(err, store.ErrConflict) {
+			return nil, false, err
+		}
+		return nil, false, storeFailure(err)
 	}
 	if replayed {
 		// The original run already occupies (or occupied) an admission slot.
@@ -500,7 +515,7 @@ func (m *Manager) Cancel(tenantID, id string) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrNotFound
 		}
-		return err
+		return storeFailure(err)
 	}
 	if done {
 		m.release()
@@ -534,7 +549,7 @@ func (m *Manager) Cancel(tenantID, id string) error {
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrNotFound
 		}
-		return err
+		return storeFailure(err)
 	}
 	return ErrNotCancelable
 }

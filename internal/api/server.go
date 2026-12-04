@@ -146,6 +146,11 @@ func (s *Server) writeMappedError(w http.ResponseWriter, r *http.Request, err er
 	if status == http.StatusInternalServerError {
 		message = "internal error"
 	}
+	if errors.Is(err, runmgr.ErrStoreUnavailable) {
+		// The store error is for the logs; the client gets the class of
+		// failure, not the driver's message.
+		message = "store unavailable"
+	}
 	s.writeError(w, r, status, code, message, retryable)
 }
 
