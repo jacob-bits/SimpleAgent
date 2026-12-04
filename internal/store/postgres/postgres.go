@@ -274,7 +274,8 @@ func scanRun(row pgx.Row) (store.Run, error) {
 	return rec, nil
 }
 
-// StartRun implements store.Store.
+// StartRun implements store.Store. Claim is the queue-aware successor; this
+// transition stays until the runmgr switch lands.
 func (s *Store) StartRun(ctx context.Context, id string, at time.Time) error {
 	tag, err := s.pool.Exec(ctx,
 		"UPDATE runs SET status = 'running', started_at = $2 WHERE id = $1 AND status = 'queued'",
@@ -286,6 +287,116 @@ func (s *Store) StartRun(ctx context.Context, id string, at time.Time) error {
 		return nil
 	}
 	return s.missedOrConfused(ctx, id)
+}
+
+// Claim implements store.Store. The subquery picks the oldest queued row and
+// skips rows another worker already locked, so concurrent workers never take
+// the same run.
+func (s *Store) Claim(ctx context.Context, workerID string) (store.Run, bool, error) {
+	row := s.pool.QueryRow(ctx, `
+		UPDATE runs
+		SET status = 'running', worker_id = $1, started_at = now(), heartbeat_at = now()
+		WHERE id = (
+			SELECT id FROM runs
+			WHERE status = 'queued'
+			ORDER BY created_at, id
+			FOR UPDATE SKIP LOCKED
+			LIMIT 1
+		)
+		RETURNING `+runColumns, workerID)
+	rec, err := scanRun(row)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Run{}, false, nil
+	}
+	if err != nil {
+		return store.Run{}, false, err
+	}
+	return rec, true, nil
+}
+
+// Heartbeat implements store.Store. Only the claiming worker refreshes a run.
+func (s *Store) Heartbeat(ctx context.Context, id, workerID string) error {
+	tag, err := s.pool.Exec(ctx,
+		"UPDATE runs SET heartbeat_at = now() WHERE id = $1 AND worker_id = $2 AND status = 'running'",
+		id, workerID)
+	if err != nil {
+		return fmt.Errorf("postgres: heartbeat: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	return s.missedOrConfused(ctx, id)
+}
+
+// CountQueued implements store.Store.
+func (s *Store) CountQueued(ctx context.Context) (int, error) {
+	var queued int
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM runs WHERE status = 'queued'").Scan(&queued); err != nil {
+		return 0, fmt.Errorf("postgres: count queued: %w", err)
+	}
+	return queued, nil
+}
+
+// CancelQueued implements store.Store. The bool reports whether this call made
+// the transition, so admission accounting stays exact.
+func (s *Store) CancelQueued(ctx context.Context, tenantID, id string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE runs
+		SET status = 'canceled', finished_at = now(),
+		    failure_code = 'CANCELED', failure_message = 'run canceled'
+		WHERE id = $1 AND tenant_id = $2 AND status = 'queued'`, id, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("postgres: cancel queued: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return true, nil
+	}
+	var exists int
+	err = s.pool.QueryRow(ctx, "SELECT 1 FROM runs WHERE id = $1 AND tenant_id = $2", id, tenantID).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, store.ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("postgres: cancel queued: look up run: %w", err)
+	}
+	return false, nil
+}
+
+// ListRuns implements store.Store.
+func (s *Store) ListRuns(ctx context.Context, tenantID string, q store.ListQuery) ([]store.Run, string, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+runColumns+`
+		FROM runs
+		WHERE tenant_id = $1
+		  AND ($2 = '' OR (created_at, id) < (SELECT created_at, id FROM runs WHERE id = $2))
+		ORDER BY created_at DESC, id DESC
+		LIMIT $3`, tenantID, q.Cursor, limit+1)
+	if err != nil {
+		return nil, "", fmt.Errorf("postgres: list runs: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]store.Run, 0, limit)
+	for rows.Next() {
+		rec, err := scanRun(rows)
+		if err != nil {
+			return nil, "", err
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("postgres: list runs: rows: %w", err)
+	}
+	next := ""
+	if len(out) > limit {
+		out = out[:limit]
+		next = out[len(out)-1].ID
+	}
+	return out, next, nil
 }
 
 // FinishRun implements store.Store.

@@ -65,6 +65,13 @@ type Outcome struct {
 	FinishedAt time.Time
 }
 
+// ListQuery selects a page of runs. Cursor is the last run ID of the previous
+// page; an empty cursor starts at the newest run.
+type ListQuery struct {
+	Limit  int
+	Cursor string
+}
+
 // Event is one flattened trace event. It mirrors agent.Event with the error
 // reduced to a string, which is what a JSON column needs.
 type Event struct {
@@ -97,8 +104,25 @@ type Store interface {
 	CreateRun(ctx context.Context, in NewRun) (Run, error)
 	// GetRun returns one run, scoped to its tenant.
 	GetRun(ctx context.Context, tenantID, id string) (Run, error)
-	// StartRun moves a queued run to running and records the start time.
+	// ListRuns returns one page of runs for a tenant, newest first, plus the
+	// cursor of the next page (empty when there is none).
+	ListRuns(ctx context.Context, tenantID string, q ListQuery) ([]Run, string, error)
+
+	// StartRun moves a queued run to running. It stays until the runmgr
+	// switch lands; Claim is its queue-aware successor.
 	StartRun(ctx context.Context, id string, at time.Time) error
+	// Claim moves the oldest queued run to running for workerID and returns
+	// it. The second result is false when nothing is queued.
+	Claim(ctx context.Context, workerID string) (Run, bool, error)
+	// Heartbeat refreshes the lease of a run the caller still owns.
+	Heartbeat(ctx context.Context, id, workerID string) error
+	// CountQueued reports how many runs are waiting, for admission control.
+	CountQueued(ctx context.Context) (int, error)
+	// CancelQueued moves a still-queued run to canceled. The bool reports
+	// whether this call made the transition, so admission accounting stays
+	// exact when a worker claims the run concurrently.
+	CancelQueued(ctx context.Context, tenantID, id string) (bool, error)
+
 	// FinishRun writes the terminal state.
 	FinishRun(ctx context.Context, id string, out Outcome) error
 	// AppendEvent stores one event and returns the sequence number it was
@@ -106,6 +130,7 @@ type Store interface {
 	AppendEvent(ctx context.Context, id string, ev Event) (int64, error)
 	// Events returns the events of one run with Seq > after, oldest first.
 	Events(ctx context.Context, tenantID, id string, after int64) ([]RecordedEvent, error)
+
 	// Ping reports whether the store is reachable.
 	Ping(ctx context.Context) error
 	// Close releases the store's resources. The memory store has nothing to do.

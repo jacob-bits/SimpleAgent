@@ -58,24 +58,37 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
-	t.Run("start then finish", func(t *testing.T) {
+	t.Run("claim then finish", func(t *testing.T) {
 		st := newStore(t)
-		mustCreate(t, st, "run-1", "acme")
-		started := time.Now()
-		if err := st.StartRun(ctx, "run-1", started); err != nil {
-			t.Fatalf("StartRun: %v", err)
+		mustCreateAt(t, st, "run-1", "acme", baseTime)
+		mustCreateAt(t, st, "run-2", "acme", baseTime.Add(time.Second))
+
+		first, ok, err := st.Claim(ctx, "worker-1")
+		if err != nil || !ok {
+			t.Fatalf("Claim() = %v, %v; want a run", ok, err)
 		}
-		if err := st.StartRun(ctx, "run-1", started); !errors.Is(err, store.ErrConflict) {
-			t.Fatalf("second StartRun = %v, want ErrConflict", err)
+		if first.ID != "run-1" {
+			t.Fatalf("claimed %q, want the oldest run", first.ID)
 		}
-		finished := started.Add(time.Second)
+		if first.State != run.StateRunning || first.StartedAt.IsZero() {
+			t.Fatalf("claimed run = %+v", first)
+		}
+
+		second, ok, err := st.Claim(ctx, "worker-1")
+		if err != nil || !ok || second.ID != "run-2" {
+			t.Fatalf("second Claim() = %+v, %v, %v", second, ok, err)
+		}
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || ok {
+			t.Fatalf("Claim() on an empty queue = %v, %v; want false", ok, err)
+		}
+
 		out := store.Outcome{
 			State:      run.StateSucceeded,
 			Answer:     "Orion",
 			StopReason: "final_answer",
 			Steps:      2,
 			Duration:   time.Second,
-			FinishedAt: finished,
+			FinishedAt: time.Now(),
 		}
 		if err := st.FinishRun(ctx, "run-1", out); err != nil {
 			t.Fatalf("FinishRun: %v", err)
@@ -87,16 +100,142 @@ func Run(t *testing.T, newStore Factory) {
 		if got.State != run.StateSucceeded || got.Answer != "Orion" || got.Steps != 2 {
 			t.Fatalf("run after finish = %+v", got)
 		}
-		// Postgres keeps microseconds and the memory store keeps nanoseconds,
-		// so the assertions check "stored, close enough" rather than equality.
-		if d := got.StartedAt.Sub(started); d < -time.Millisecond || d > time.Millisecond {
-			t.Fatalf("started_at = %v, want ~%v", got.StartedAt, started)
-		}
-		if d := got.FinishedAt.Sub(finished); d < -time.Millisecond || d > time.Millisecond {
-			t.Fatalf("finished_at = %v, want ~%v", got.FinishedAt, finished)
+		if d := got.StartedAt.Sub(first.StartedAt); d < -time.Millisecond || d > time.Millisecond {
+			t.Fatalf("started_at = %v, want ~%v", got.StartedAt, first.StartedAt)
 		}
 		if err := st.FinishRun(ctx, "run-1", out); !errors.Is(err, store.ErrConflict) {
 			t.Fatalf("second FinishRun = %v, want ErrConflict", err)
+		}
+	})
+
+	t.Run("heartbeat belongs to the claimer", func(t *testing.T) {
+		st := newStore(t)
+		mustCreate(t, st, "run-1", "acme")
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		if err := st.Heartbeat(ctx, "run-1", "worker-2"); !errors.Is(err, store.ErrConflict) {
+			t.Fatalf("Heartbeat(worker-2) = %v, want ErrConflict", err)
+		}
+		if err := st.Heartbeat(ctx, "run-1", "worker-1"); err != nil {
+			t.Fatalf("Heartbeat(worker-1) = %v", err)
+		}
+		if err := st.Heartbeat(ctx, "missing", "worker-1"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("Heartbeat(missing) = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("count queued", func(t *testing.T) {
+		st := newStore(t)
+		mustCreateAt(t, st, "run-1", "acme", baseTime)
+		mustCreateAt(t, st, "run-2", "acme", baseTime.Add(time.Second))
+		if queued, err := st.CountQueued(ctx); err != nil || queued != 2 {
+			t.Fatalf("CountQueued = %d, %v; want 2", queued, err)
+		}
+		if _, _, err := st.Claim(ctx, "worker-1"); err != nil {
+			t.Fatalf("Claim: %v", err)
+		}
+		if queued, err := st.CountQueued(ctx); err != nil || queued != 1 {
+			t.Fatalf("CountQueued after claim = %d, %v; want 1", queued, err)
+		}
+	})
+
+	t.Run("cancel queued reports the transition", func(t *testing.T) {
+		st := newStore(t)
+		mustCreate(t, st, "run-1", "acme")
+		done, err := st.CancelQueued(ctx, "acme", "run-1")
+		if err != nil || !done {
+			t.Fatalf("CancelQueued = %v, %v; want true", done, err)
+		}
+		got, err := st.GetRun(ctx, "acme", "run-1")
+		if err != nil {
+			t.Fatalf("GetRun: %v", err)
+		}
+		if got.State != run.StateCanceled || got.Failure == nil || got.Failure.Code != "CANCELED" {
+			t.Fatalf("canceled run = %+v", got)
+		}
+		if done, err := st.CancelQueued(ctx, "acme", "run-1"); err != nil || done {
+			t.Fatalf("second CancelQueued = %v, %v; want false", done, err)
+		}
+		if _, err := st.CancelQueued(ctx, "beta", "run-1"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("cross-tenant CancelQueued = %v, want ErrNotFound", err)
+		}
+
+		// A claimed run is no longer cancelable through the queue method.
+		mustCreate(t, st, "run-2", "acme")
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		if done, err := st.CancelQueued(ctx, "acme", "run-2"); err != nil || done {
+			t.Fatalf("CancelQueued(running) = %v, %v; want false", done, err)
+		}
+	})
+
+	t.Run("list pages newest first", func(t *testing.T) {
+		st := newStore(t)
+		for i, id := range []string{"run-1", "run-2", "run-3"} {
+			mustCreateAt(t, st, id, "acme", baseTime.Add(time.Duration(i)*time.Second))
+		}
+		mustCreateAt(t, st, "other", "beta", baseTime.Add(3*time.Second))
+
+		first, next, err := st.ListRuns(ctx, "acme", store.ListQuery{Limit: 2})
+		if err != nil {
+			t.Fatalf("ListRuns: %v", err)
+		}
+		if len(first) != 2 || first[0].ID != "run-3" || first[1].ID != "run-2" {
+			t.Fatalf("first page = %+v", first)
+		}
+		if next != "run-2" {
+			t.Fatalf("next cursor = %q, want run-2", next)
+		}
+		second, next, err := st.ListRuns(ctx, "acme", store.ListQuery{Limit: 2, Cursor: next})
+		if err != nil {
+			t.Fatalf("ListRuns(cursor): %v", err)
+		}
+		if len(second) != 1 || second[0].ID != "run-1" {
+			t.Fatalf("second page = %+v", second)
+		}
+		if next != "" {
+			t.Fatalf("next cursor = %q, want none", next)
+		}
+	})
+
+	t.Run("concurrent claims take different runs", func(t *testing.T) {
+		st := newStore(t)
+		for i, id := range []string{"run-1", "run-2", "run-3", "run-4"} {
+			mustCreateAt(t, st, id, "acme", baseTime.Add(time.Duration(i)*time.Second))
+		}
+		const workers = 4
+		results := make(chan string, workers)
+		errs := make(chan error, workers)
+		for i := 0; i < workers; i++ {
+			go func(n int) {
+				rec, ok, err := st.Claim(ctx, "worker-"+string(rune('a'+n)))
+				if err != nil {
+					errs <- err
+					return
+				}
+				if ok {
+					results <- rec.ID
+				}
+			}(i)
+		}
+		seen := make(map[string]bool)
+		for i := 0; i < workers; i++ {
+			select {
+			case err := <-errs:
+				t.Fatalf("concurrent Claim: %v", err)
+			case id := <-results:
+				if seen[id] {
+					t.Fatalf("run %q claimed twice", id)
+				}
+				seen[id] = true
+			case <-time.After(2 * time.Second):
+				t.Fatal("concurrent claims did not finish")
+			}
+		}
+		if len(seen) != workers {
+			t.Fatalf("claimed %d distinct runs, want %d", len(seen), workers)
 		}
 	})
 
@@ -191,13 +330,21 @@ func Run(t *testing.T, newStore Factory) {
 	})
 }
 
+// baseTime keeps created_at deterministic so claim order is testable.
+var baseTime = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
 func mustCreate(t *testing.T, st store.Store, id, tenant string) store.Run {
+	t.Helper()
+	return mustCreateAt(t, st, id, tenant, baseTime)
+}
+
+func mustCreateAt(t *testing.T, st store.Store, id, tenant string, at time.Time) store.Run {
 	t.Helper()
 	created, err := st.CreateRun(context.Background(), store.NewRun{
 		ID:        id,
 		TenantID:  tenant,
 		Question:  "q",
-		CreatedAt: time.Now(),
+		CreatedAt: at,
 	})
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)
