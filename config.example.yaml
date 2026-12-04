@@ -44,3 +44,9 @@ store:
   #   user: simpleagent
   #   sslmode: disable
   #   password_env: SIMPLEAGENT_DB_PASSWORD
+
+# 队列轮询与租约：poll 越小响应越快，代价是空转查询。
+worker:
+  poll_interval_ms: 500
+  heartbeat_seconds: 10
+  queue_ttl_seconds: 600

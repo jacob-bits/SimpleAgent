@@ -196,9 +196,9 @@ func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, erro
 		return store.Run{}, fmt.Errorf("postgres: create run: scopes: %w", err)
 	}
 	_, err = s.pool.Exec(ctx, `
-		INSERT INTO runs (id, tenant_id, principal_user, principal_scopes, status, question, created_at)
-		VALUES ($1, $2, $3, $4, 'queued', $5, $6)`,
-		in.ID, in.TenantID, in.Principal.UserID, scopesJSON, in.Question, in.CreatedAt)
+		INSERT INTO runs (id, tenant_id, principal_user, principal_scopes, status, question, created_at, deadline_at)
+		VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7)`,
+		in.ID, in.TenantID, in.Principal.UserID, scopesJSON, in.Question, in.CreatedAt, in.Deadline)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -213,12 +213,13 @@ func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, erro
 		State:     run.StateQueued,
 		Question:  in.Question,
 		CreatedAt: in.CreatedAt,
+		Deadline:  in.Deadline,
 	}, nil
 }
 
 const runColumns = `id, tenant_id, principal_user, principal_scopes, status, question, answer,
 	stop_reason, steps, duration_ms, failure_code, failure_message,
-	created_at, started_at, finished_at`
+	created_at, started_at, finished_at, deadline_at`
 
 // GetRun implements store.Store.
 func (s *Store) GetRun(ctx context.Context, tenantID, id string) (store.Run, error) {
@@ -246,7 +247,7 @@ func scanRun(row pgx.Row) (store.Run, error) {
 	)
 	err := row.Scan(&rec.ID, &rec.TenantID, &userID, &scopesJSON, &status, &rec.Question,
 		&rec.Answer, &rec.StopReason, &steps, &durationMS, &failCode, &failMsg,
-		&rec.CreatedAt, &started, &finished)
+		&rec.CreatedAt, &started, &finished, &rec.Deadline)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Run{}, store.ErrNotFound
 	}

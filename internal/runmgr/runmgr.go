@@ -6,8 +6,8 @@ package runmgr
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +83,14 @@ type Config struct {
 	Store store.Store
 	// Logger receives store failures; nil means slog.Default.
 	Logger *slog.Logger
+	// PollInterval is how long an idle worker waits before polling the queue
+	// again. Default 500ms.
+	PollInterval time.Duration
+	// Heartbeat is how often running runs refresh their lease. Default 10s.
+	Heartbeat time.Duration
+	// QueueTTL bounds how long a run may wait in the queue before it is closed
+	// instead of executed. Default 10m.
+	QueueTTL time.Duration
 }
 
 type record struct {
@@ -103,11 +111,14 @@ type Manager struct {
 	now        func() time.Time
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
-	queue      chan *record
+	workerID   string
+	wake       chan struct{}
+	stop       chan struct{}
 	wg         sync.WaitGroup
 
 	mu     sync.Mutex
 	runs   map[string]*record
+	queued int
 	closed bool
 }
 
@@ -140,11 +151,32 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.PollInterval <= 0 {
+		cfg.PollInterval = 500 * time.Millisecond
+	}
+	if cfg.Heartbeat <= 0 {
+		cfg.Heartbeat = 10 * time.Second
+	}
+	if cfg.QueueTTL <= 0 {
+		cfg.QueueTTL = 10 * time.Minute
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
+	}
+	// Reconcile the admission counter with the rows a previous process left
+	// behind; from here on the counter is the source of truth for this process.
+	queued, err := st.CountQueued(ctx)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("runmgr: count queued: %w", err)
+	}
+	workerID, err := run.NewID()
+	if err != nil {
+		cancel()
+		return nil, err
 	}
 	m := &Manager{
 		cfg:        cfg,
@@ -154,17 +186,22 @@ func New(cfg Config, runner Runner, st store.Store) (*Manager, error) {
 		now:        cfg.Now,
 		baseCtx:    ctx,
 		baseCancel: cancel,
-		queue:      make(chan *record, cfg.QueueSize),
+		workerID:   workerID,
+		wake:       make(chan struct{}, 1),
+		stop:       make(chan struct{}),
 		runs:       make(map[string]*record),
+		queued:     queued,
 	}
-	m.wg.Add(cfg.MaxConcurrent)
+	m.wg.Add(cfg.MaxConcurrent + 1)
 	for i := 0; i < cfg.MaxConcurrent; i++ {
 		go m.worker()
 	}
+	go m.heartbeatLoop()
+	logger.Info("runmgr: ready", "worker_id", workerID, "queued", queued)
 	return m, nil
 }
 
-// Start validates and queues one run.
+// Start validates and creates one run, then wakes an idle worker to claim it.
 func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
 	if m == nil {
 		return nil, ErrClosed
@@ -175,11 +212,16 @@ func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
 	if _, ok := m.cfg.Tenants[req.TenantID]; !ok {
 		return nil, ErrUnknownTenant
 	}
-	id, err := run.NewID()
-	if err != nil {
+	if err := m.reserve(); err != nil {
 		return nil, err
 	}
 
+	id, err := run.NewID()
+	if err != nil {
+		m.release()
+		return nil, err
+	}
+	now := m.now()
 	rec := &record{
 		Record: Record{
 			ID:        id,
@@ -187,15 +229,9 @@ func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
 			State:     run.StateQueued,
 			Question:  req.Question,
 			Principal: req.Principal,
-			CreatedAt: m.now(),
+			CreatedAt: now,
 		},
 		subs: make(map[chan Event]struct{}),
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return nil, ErrClosed
 	}
 	if _, err := m.store.CreateRun(ctx, store.NewRun{
 		ID:        rec.ID,
@@ -203,123 +239,225 @@ func (m *Manager) Start(ctx context.Context, req Request) (*Record, error) {
 		Principal: rec.Principal,
 		Question:  rec.Question,
 		CreatedAt: rec.CreatedAt,
+		Deadline:  now.Add(m.cfg.QueueTTL),
 	}); err != nil {
+		m.release()
 		return nil, err
 	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		m.release()
+		if _, cerr := m.store.CancelQueued(context.WithoutCancel(ctx), req.TenantID, rec.ID); cerr != nil {
+			m.logger.Error("runmgr: close rejected run", "run_id", rec.ID, "error", cerr)
+		}
+		return nil, ErrClosed
+	}
 	m.runs[id] = rec
+	m.mu.Unlock()
+	m.notify()
+	return rec.snapshot(), nil
+}
+
+// reserve takes one admission slot or reports why it cannot.
+func (m *Manager) reserve() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return ErrClosed
+	}
+	if m.queued >= m.cfg.QueueSize {
+		return ErrQueueFull
+	}
+	m.queued++
+	return nil
+}
+
+// release returns an admission slot: the run was claimed or closed.
+func (m *Manager) release() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.queued > 0 {
+		m.queued--
+	}
+}
+
+// notify wakes one idle worker after a run is queued.
+func (m *Manager) notify() {
 	select {
-	case m.queue <- rec:
-		return rec.snapshot(), nil
-	case <-ctx.Done():
-		m.abandon(rec, ctx.Err())
-		return nil, ctx.Err()
+	case m.wake <- struct{}{}:
 	default:
-		m.abandon(rec, ErrQueueFull)
-		return nil, ErrQueueFull
 	}
 }
 
-// abandon removes a run that never made it into the queue. The row is closed
-// as canceled instead of left queued, because nothing will ever run it.
-func (m *Manager) abandon(rec *record, cause error) {
-	delete(m.runs, rec.ID)
-	out := store.Outcome{
-		State:      run.StateCanceled,
-		Failure:    &store.Failure{Code: "CANCELED", Message: "run was not queued: " + cause.Error()},
-		FinishedAt: m.now(),
+// claim takes the oldest queued run from the store. An expired run is closed
+// instead of executed, so a long outage never starts stale work.
+func (m *Manager) claim() (*record, bool, error) {
+	claimed, ok, err := m.store.Claim(m.baseCtx, m.workerID)
+	if err != nil || !ok {
+		return nil, false, err
 	}
-	if err := m.store.FinishRun(m.baseCtx, rec.ID, out); err != nil {
-		m.logger.Error("runmgr: abandon run", "run_id", rec.ID, "error", err)
+	m.release()
+	if !claimed.Deadline.IsZero() && m.now().After(claimed.Deadline) {
+		m.expire(claimed)
+		return nil, false, nil
 	}
-}
 
-// Get returns a snapshot of one run, scoped to its tenant.
-func (m *Manager) Get(tenantID, id string) (*Record, bool) {
-	rec, ok := m.lookup(tenantID, id)
+	m.mu.Lock()
+	rec, ok := m.runs[claimed.ID]
 	if !ok {
+		rec = &record{Record: *recordFromStore(claimed), subs: make(map[chan Event]struct{})}
+		m.runs[claimed.ID] = rec
+	}
+	rec.mu.Lock()
+	rec.State = run.StateRunning
+	rec.StartedAt = claimed.StartedAt
+	rec.mu.Unlock()
+	m.mu.Unlock()
+	return rec, true, nil
+}
+
+// expire closes a run that waited past its queue deadline.
+func (m *Manager) expire(r store.Run) {
+	now := m.now()
+	if _, err := m.store.AppendEvent(m.baseCtx, r.ID, store.Event{
+		Kind:       "stop",
+		StopReason: "expired",
+		Error:      "run expired in the queue",
+	}); err != nil {
+		m.logger.Error("runmgr: expire event", "run_id", r.ID, "error", err)
+	}
+	out := store.Outcome{
+		State:      run.StateFailed,
+		Failure:    &store.Failure{Code: "EXPIRED", Message: "run expired in the queue"},
+		FinishedAt: now,
+	}
+	if err := m.store.FinishRun(m.baseCtx, r.ID, out); err != nil {
+		m.logger.Error("runmgr: expire run", "run_id", r.ID, "error", err)
+	}
+}
+
+// Get returns one run, scoped to its tenant. The store is authoritative, so a
+// run created by a previous process is visible too.
+func (m *Manager) Get(ctx context.Context, tenantID, id string) (*Record, bool) {
+	if m == nil {
 		return nil, false
 	}
-	return rec.snapshot(), true
+	stored, err := m.store.GetRun(ctx, tenantID, id)
+	if err != nil {
+		return nil, false
+	}
+	return recordFromStore(stored), true
 }
 
 // List returns runs of one tenant, newest first. cursor is the last ID of the
 // previous page; an empty cursor starts at the beginning.
-func (m *Manager) List(tenantID string, limit int, cursor string) ([]*Record, string) {
-	if limit <= 0 {
-		limit = 50
+func (m *Manager) List(ctx context.Context, tenantID string, limit int, cursor string) ([]*Record, string) {
+	if m == nil {
+		return nil, ""
 	}
-	m.mu.Lock()
-	recs := make([]*record, 0, len(m.runs))
-	for _, rec := range m.runs {
-		if rec.TenantID == tenantID {
-			recs = append(recs, rec)
-		}
+	rows, next, err := m.store.ListRuns(ctx, tenantID, store.ListQuery{Limit: limit, Cursor: cursor})
+	if err != nil {
+		m.logger.Error("runmgr: list runs", "error", err)
+		return nil, ""
 	}
-	m.mu.Unlock()
+	out := make([]*Record, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, recordFromStore(row))
+	}
+	return out, next
+}
 
-	snaps := make([]*Record, 0, len(recs))
-	for _, rec := range recs {
-		snaps = append(snaps, rec.snapshot())
+// recordFromStore maps the persisted shape back to a snapshot.
+func recordFromStore(r store.Run) *Record {
+	rec := &Record{
+		ID:         r.ID,
+		TenantID:   r.TenantID,
+		State:      r.State,
+		Question:   r.Question,
+		Principal:  r.Principal,
+		CreatedAt:  r.CreatedAt,
+		StartedAt:  r.StartedAt,
+		FinishedAt: r.FinishedAt,
 	}
-	sort.Slice(snaps, func(i, j int) bool {
-		if snaps[i].CreatedAt.Equal(snaps[j].CreatedAt) {
-			return snaps[i].ID > snaps[j].ID
-		}
-		return snaps[i].CreatedAt.After(snaps[j].CreatedAt)
-	})
-
-	start := 0
-	if cursor != "" {
-		for i, snap := range snaps {
-			if snap.ID == cursor {
-				start = i + 1
-				break
-			}
-		}
+	rec.Result = agent.Result{
+		Answer:   r.Answer,
+		Reason:   agent.StopReason(r.StopReason),
+		Steps:    r.Steps,
+		Duration: r.Duration,
 	}
-	end := start + limit
-	if end > len(snaps) {
-		end = len(snaps)
+	if r.Failure != nil {
+		rec.Failure = &Failure{Code: r.Failure.Code, Message: r.Failure.Message}
 	}
-	page := snaps[start:end]
-	next := ""
-	if end < len(snaps) && len(page) > 0 {
-		next = page[len(page)-1].ID
-	}
-	return page, next
+	return rec
 }
 
 // Cancel asks a queued or running run to stop. Terminal runs return
 // ErrNotCancelable.
 func (m *Manager) Cancel(tenantID, id string) error {
-	rec, ok := m.lookup(tenantID, id)
-	if !ok {
-		return ErrNotFound
+	ctx := context.WithoutCancel(m.baseCtx)
+
+	// A local record tells us whether the run is being executed here.
+	if rec, ok := m.lookup(tenantID, id); ok {
+		rec.mu.Lock()
+		if rec.State.Terminal() {
+			rec.mu.Unlock()
+			return ErrNotCancelable
+		}
+		if rec.cancel != nil {
+			rec.cancelReason = "client"
+			rec.cancel()
+			rec.mu.Unlock()
+			return nil
+		}
+		rec.mu.Unlock()
 	}
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
-	if rec.State.Terminal() {
-		return ErrNotCancelable
+
+	// Still queued in the store: the conditional update decides the race with
+	// a concurrent claim, and only a real transition frees the admission slot.
+	done, err := m.store.CancelQueued(ctx, tenantID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return err
 	}
-	rec.cancelReason = "client"
-	if rec.cancel != nil {
-		rec.cancel()
+	if done {
+		m.release()
+		if rec, ok := m.lookup(tenantID, id); ok {
+			rec.mu.Lock()
+			rec.State = run.StateCanceled
+			rec.FinishedAt = m.now()
+			rec.Failure = &Failure{Code: "CANCELED", Message: "run canceled"}
+			m.closeSubsLocked(rec)
+			rec.mu.Unlock()
+		}
 		return nil
 	}
-	// Still queued: mark it terminal now; the worker skips canceled records.
-	rec.State = run.StateCanceled
-	rec.FinishedAt = m.now()
-	rec.Failure = &Failure{Code: "CANCELED", Message: "run canceled"}
-	out := store.Outcome{
-		State:      run.StateCanceled,
-		Failure:    &store.Failure{Code: "CANCELED", Message: "run canceled"},
-		FinishedAt: rec.FinishedAt,
+
+	// It was claimed between the two steps; cancel the local execution.
+	if rec, ok := m.lookup(tenantID, id); ok {
+		rec.mu.Lock()
+		if rec.cancel != nil {
+			rec.cancelReason = "client"
+			rec.cancel()
+			rec.mu.Unlock()
+			return nil
+		}
+		terminal := rec.State.Terminal()
+		rec.mu.Unlock()
+		if terminal {
+			return ErrNotCancelable
+		}
 	}
-	if err := m.store.FinishRun(m.baseCtx, rec.ID, out); err != nil {
-		m.logger.Error("runmgr: cancel queued run", "run_id", rec.ID, "error", err)
+	if _, err := m.store.GetRun(ctx, tenantID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		}
+		return err
 	}
-	m.closeSubsLocked(rec)
-	return nil
+	return ErrNotCancelable
 }
 
 // Subscribe replays buffered events after afterSeq and then streams live ones.
@@ -360,7 +498,7 @@ func (m *Manager) Subscribe(tenantID, id string, afterSeq int64) (<-chan Event, 
 }
 
 // Close stops intake and waits for in-flight runs, cancelling them when ctx
-// expires.
+// expires. Runs still queued stay queued: the next process claims them.
 func (m *Manager) Close(ctx context.Context) error {
 	if m == nil {
 		return nil
@@ -368,7 +506,7 @@ func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Lock()
 	if !m.closed {
 		m.closed = true
-		close(m.queue)
+		close(m.stop)
 	}
 	m.mu.Unlock()
 
@@ -402,8 +540,75 @@ func (m *Manager) Draining() bool {
 
 func (m *Manager) worker() {
 	defer m.wg.Done()
-	for rec := range m.queue {
+	for {
+		select {
+		case <-m.stop:
+			return
+		default:
+		}
+		rec, ok, err := m.claim()
+		if err != nil {
+			m.logger.Error("runmgr: claim", "error", err)
+			if !m.wait(m.cfg.PollInterval) {
+				return
+			}
+			continue
+		}
+		if !ok {
+			if !m.wait(m.cfg.PollInterval) {
+				return
+			}
+			continue
+		}
 		m.execute(rec)
+	}
+}
+
+// wait sleeps for d unless a run is queued or shutdown starts.
+func (m *Manager) wait(d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-m.stop:
+		return false
+	case <-m.wake:
+		return true
+	case <-timer.C:
+		return true
+	}
+}
+
+// heartbeatLoop refreshes the lease of every locally running run.
+func (m *Manager) heartbeatLoop() {
+	defer m.wg.Done()
+	ticker := time.NewTicker(m.cfg.Heartbeat)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stop:
+			return
+		case <-ticker.C:
+			m.heartbeat()
+		}
+	}
+}
+
+func (m *Manager) heartbeat() {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.runs))
+	for id, rec := range m.runs {
+		rec.mu.Lock()
+		if rec.State == run.StateRunning {
+			ids = append(ids, id)
+		}
+		rec.mu.Unlock()
+	}
+	m.mu.Unlock()
+	ctx := context.WithoutCancel(m.baseCtx)
+	for _, id := range ids {
+		if err := m.store.Heartbeat(ctx, id, m.workerID); err != nil {
+			m.logger.Warn("runmgr: heartbeat", "run_id", id, "error", err)
+		}
 	}
 }
 
@@ -413,8 +618,9 @@ func (m *Manager) execute(rec *record) {
 		rec.mu.Unlock()
 		return
 	}
-	rec.State = run.StateRunning
-	rec.StartedAt = m.now()
+	if rec.StartedAt.IsZero() {
+		rec.StartedAt = m.now()
+	}
 	deadline := rec.StartedAt.Add(m.cfg.RunTimeout)
 	policy := m.cfg.Tenants[rec.TenantID]
 	spec := run.Spec{
@@ -431,12 +637,8 @@ func (m *Manager) execute(rec *record) {
 		},
 		Events: func(ev agent.Event) { m.publish(rec, ev) },
 	}
-	started := rec.StartedAt
 	rec.mu.Unlock()
 
-	if err := m.store.StartRun(m.baseCtx, rec.ID, started); err != nil {
-		m.logger.Error("runmgr: start run", "run_id", rec.ID, "error", err)
-	}
 	res, err := m.runner.RunWith(ctx, rc, rec.Question)
 	m.finish(rec, res, err)
 	cancel()

@@ -73,6 +73,9 @@ func Run(t *testing.T, newStore Factory) {
 		if first.State != run.StateRunning || first.StartedAt.IsZero() {
 			t.Fatalf("claimed run = %+v", first)
 		}
+		if !first.Deadline.Equal(baseTime.Add(10 * time.Minute)) {
+			t.Fatalf("deadline = %v, want the queue deadline", first.Deadline)
+		}
 
 		second, ok, err := st.Claim(ctx, "worker-1")
 		if err != nil || !ok || second.ID != "run-2" {
@@ -345,6 +348,7 @@ func mustCreateAt(t *testing.T, st store.Store, id, tenant string, at time.Time)
 		TenantID:  tenant,
 		Question:  "q",
 		CreatedAt: at,
+		Deadline:  at.Add(10 * time.Minute),
 	})
 	if err != nil {
 		t.Fatalf("CreateRun: %v", err)

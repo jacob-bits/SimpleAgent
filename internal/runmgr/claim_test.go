@@ -1,0 +1,294 @@
+package runmgr_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"simpleagent/internal/run"
+	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store"
+	"simpleagent/internal/store/memory"
+)
+
+// TestExpiredRunIsClosedWithoutExecuting covers the queue deadline: a run that
+// waited too long is failed instead of executed.
+func TestExpiredRunIsClosedWithoutExecuting(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New()
+	if _, err := st.CreateRun(ctx, store.NewRun{
+		ID:        "stale",
+		TenantID:  "acme",
+		Question:  "q",
+		CreatedAt: time.Now().Add(-time.Hour),
+		Deadline:  time.Now().Add(-time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	runner := &scriptedRunner{started: make(chan struct{}, 1)}
+	m := newManagerWithStore(t, testConfig(), runner, st)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		rec, ok := m.Get(ctx, "acme", "stale")
+		if ok && rec.State == run.StateFailed && rec.Failure != nil && rec.Failure.Code == "EXPIRED" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("expired run was not closed")
+}
+
+// heartbeatSpy records lease refreshes.
+type heartbeatSpy struct {
+	store.Store
+	mu     sync.Mutex
+	calls  int
+	worker string
+	err    error
+}
+
+func (h *heartbeatSpy) Heartbeat(ctx context.Context, id, workerID string) error {
+	h.mu.Lock()
+	h.calls++
+	h.worker = workerID
+	err := h.err
+	h.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return h.Store.Heartbeat(ctx, id, workerID)
+}
+
+func TestHeartbeatRefreshesTheLease(t *testing.T) {
+	block := make(chan struct{})
+	spy := &heartbeatSpy{Store: memory.New()}
+	cfg := testConfig()
+	cfg.Heartbeat = 5 * time.Millisecond
+	runner := &scriptedRunner{block: block, started: make(chan struct{}, 1)}
+	m := newManagerWithStore(t, cfg, runner, spy)
+
+	startRun(t, m, "q")
+	waitCalls(t, spy, 2)
+	spy.mu.Lock()
+	worker := spy.worker
+	spy.mu.Unlock()
+	close(block)
+	if worker == "" {
+		t.Fatal("heartbeat did not carry a worker id")
+	}
+}
+
+// waitCalls blocks until the spy has seen n calls.
+func waitCalls(t *testing.T, spy *heartbeatSpy, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		spy.mu.Lock()
+		calls := spy.calls
+		spy.mu.Unlock()
+		if calls >= n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("heartbeat was called %d times, want at least %d", n, n)
+}
+
+// errorStore injects failures into the queue-side calls.
+type errorStore struct {
+	store.Store
+	claimErr error
+	listErr  error
+}
+
+func (e *errorStore) Claim(ctx context.Context, workerID string) (store.Run, bool, error) {
+	if e.claimErr != nil {
+		return store.Run{}, false, e.claimErr
+	}
+	return e.Store.Claim(ctx, workerID)
+}
+
+func (e *errorStore) ListRuns(ctx context.Context, tenantID string, q store.ListQuery) ([]store.Run, string, error) {
+	if e.listErr != nil {
+		return nil, "", e.listErr
+	}
+	return e.Store.ListRuns(ctx, tenantID, q)
+}
+
+func TestClaimAndListErrorsAreSurvivable(t *testing.T) {
+	cfg := testConfig()
+	cfg.PollInterval = 5 * time.Millisecond
+	st := &errorStore{Store: memory.New(), claimErr: errors.New("boom"), listErr: errors.New("boom")}
+	m := newManagerWithStore(t, cfg, &scriptedRunner{}, st)
+
+	if page, next := m.List(context.Background(), "acme", 10, ""); page != nil || next != "" {
+		t.Fatalf("List with a failing store = %v, %q; want empty", page, next)
+	}
+	if rec, ok := m.Get(context.Background(), "acme", "missing"); ok {
+		t.Fatalf("Get(missing) = %+v, want not found", rec)
+	}
+	time.Sleep(30 * time.Millisecond)
+}
+
+func TestStartAfterCloseIsRejected(t *testing.T) {
+	m := newManagerWithStore(t, testConfig(), &scriptedRunner{}, memory.New())
+	if err := m.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := m.Start(context.Background(), runmgr.Request{TenantID: "acme", Question: "q"}); !errors.Is(err, runmgr.ErrClosed) {
+		t.Fatalf("Start after Close = %v, want ErrClosed", err)
+	}
+	if err := m.Cancel("acme", "missing"); !errors.Is(err, runmgr.ErrNotFound) {
+		t.Fatalf("Cancel(missing) = %v, want ErrNotFound", err)
+	}
+}
+
+// countErrorStore fails the startup reconcile.
+type countErrorStore struct{ store.Store }
+
+func (c *countErrorStore) CountQueued(context.Context) (int, error) {
+	return 0, errors.New("boom")
+}
+
+func TestNewRejectsCountQueuedError(t *testing.T) {
+	if _, err := runmgr.New(testConfig(), &scriptedRunner{}, &countErrorStore{Store: memory.New()}); err == nil {
+		t.Fatal("New with a failing CountQueued = nil, want error")
+	}
+}
+
+// TestCancelClosesSubscribers covers the fan-out shutdown path.
+func TestCancelClosesSubscribers(t *testing.T) {
+	block := make(chan struct{})
+	runner := &scriptedRunner{block: block, started: make(chan struct{}, 1)}
+	m := newManagerWithStore(t, testConfig(), runner, memory.New())
+
+	rec := startRun(t, m, "q")
+	waitState(t, m, "acme", rec.ID, run.StateRunning)
+
+	ch, unsubscribe, err := m.Subscribe("acme", rec.ID, 0)
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	defer unsubscribe()
+
+	if err := m.Cancel("acme", rec.ID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	close(block)
+
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("subscriber was not closed after cancel")
+		}
+	}
+}
+
+// cancelRaceStore keeps CancelQueued from stealing a claimed run.
+type cancelRaceStore struct{ store.Store }
+
+func (c *cancelRaceStore) CancelQueued(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+func TestCancelOfRunWithoutLocalRecord(t *testing.T) {
+	ctx := context.Background()
+	st := &cancelRaceStore{Store: memory.New()}
+	if _, err := st.CreateRun(ctx, store.NewRun{
+		ID: "remote", TenantID: "acme", Question: "q", CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	if _, ok, err := st.Claim(ctx, "other-worker"); err != nil || !ok {
+		t.Fatalf("Claim: %v, %v", ok, err)
+	}
+	m := newManagerWithStore(t, testConfig(), &scriptedRunner{}, st)
+	if err := m.Cancel("acme", "remote"); !errors.Is(err, runmgr.ErrNotCancelable) {
+		t.Fatalf("Cancel(remote running) = %v, want ErrNotCancelable", err)
+	}
+}
+
+// hookStore runs a hook inside CreateRun.
+type hookStore struct {
+	store.Store
+	hook func()
+}
+
+func (h *hookStore) CreateRun(ctx context.Context, in store.NewRun) (store.Run, error) {
+	if h.hook != nil {
+		h.hook()
+	}
+	return h.Store.CreateRun(ctx, in)
+}
+
+func TestStartRacingCloseIsRejected(t *testing.T) {
+	var m *runmgr.Manager
+	st := &hookStore{Store: memory.New()}
+	st.hook = func() {
+		if err := m.Close(context.Background()); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	}
+	m = newManagerWithStore(t, testConfig(), &scriptedRunner{}, st)
+
+	if _, err := m.Start(context.Background(), runmgr.Request{TenantID: "acme", Question: "q"}); !errors.Is(err, runmgr.ErrClosed) {
+		t.Fatalf("Start racing Close = %v, want ErrClosed", err)
+	}
+}
+
+func TestNilManagerIsDraining(t *testing.T) {
+	var m *runmgr.Manager
+	if !m.Draining() {
+		t.Fatal("nil manager should report draining")
+	}
+}
+func TestNilManagerReads(t *testing.T) {
+	var m *runmgr.Manager
+	if rec, ok := m.Get(context.Background(), "acme", "x"); ok || rec != nil {
+		t.Fatalf("nil Get = %+v, %v; want not found", rec, ok)
+	}
+	if page, next := m.List(context.Background(), "acme", 10, ""); page != nil || next != "" {
+		t.Fatalf("nil List = %v, %q; want empty", page, next)
+	}
+	if err := m.Close(context.Background()); err != nil {
+		t.Fatalf("nil Close = %v", err)
+	}
+}
+
+// appendErrorStore fails every event append.
+type appendErrorStore struct{ store.Store }
+
+func (a *appendErrorStore) AppendEvent(context.Context, string, store.Event) (int64, error) {
+	return 0, errors.New("boom")
+}
+
+func TestExpireSurvivesAppendFailure(t *testing.T) {
+	ctx := context.Background()
+	st := &appendErrorStore{Store: memory.New()}
+	if _, err := st.CreateRun(ctx, store.NewRun{
+		ID:        "stale2",
+		TenantID:  "acme",
+		Question:  "q",
+		CreatedAt: time.Now().Add(-time.Hour),
+		Deadline:  time.Now().Add(-time.Minute),
+	}); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	m := newManagerWithStore(t, testConfig(), &scriptedRunner{}, st)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if rec, ok := m.Get(ctx, "acme", "stale2"); ok && rec.State == run.StateFailed {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("expired run was not closed")
+}
