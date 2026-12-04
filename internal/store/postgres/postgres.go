@@ -259,7 +259,7 @@ func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, bool
 
 const runColumns = `id, tenant_id, principal_user, principal_scopes, status, question, answer,
 	stop_reason, steps, duration_ms, failure_code, failure_message,
-	created_at, started_at, finished_at, deadline_at, usage_json`
+	created_at, started_at, finished_at, deadline_at, usage_json, swept_at`
 
 // GetRun implements store.Store.
 func (s *Store) GetRun(ctx context.Context, tenantID, id string) (store.Run, error) {
@@ -285,10 +285,11 @@ func scanRun(row pgx.Row) (store.Run, error) {
 		started    *time.Time
 		finished   *time.Time
 		usageJSON  []byte
+		swept      *time.Time
 	)
 	err := row.Scan(&rec.ID, &rec.TenantID, &userID, &scopesJSON, &status, &rec.Question,
 		&rec.Answer, &rec.StopReason, &steps, &durationMS, &failCode, &failMsg,
-		&rec.CreatedAt, &started, &finished, &rec.Deadline, &usageJSON)
+		&rec.CreatedAt, &started, &finished, &rec.Deadline, &usageJSON, &swept)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Run{}, store.ErrNotFound
 	}
@@ -317,6 +318,9 @@ func scanRun(row pgx.Row) (store.Run, error) {
 		if err := json.Unmarshal(usageJSON, &rec.Usage); err != nil {
 			return store.Run{}, fmt.Errorf("postgres: scan run usage: %w", err)
 		}
+	}
+	if swept != nil {
+		rec.SweptAt = *swept
 	}
 	return rec, nil
 }
@@ -427,6 +431,77 @@ func (s *Store) Reap(ctx context.Context, staleAfter time.Duration) (int, error)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("postgres: reap: commit: %w", err)
+	}
+	return len(ids), nil
+}
+
+// sweepBatch bounds one retention transaction; a big table is cleared batch by
+// batch instead of holding one long lock.
+const sweepBatch = 500
+
+// Sweep implements store.Store. Events go with the prose, the run header and
+// its ledger rows stay.
+func (s *Store) Sweep(ctx context.Context, before time.Time) (int, error) {
+	total := 0
+	for {
+		n, err := s.sweepBatch(ctx, before)
+		if err != nil {
+			return total, err
+		}
+		total += n
+		if n < sweepBatch {
+			return total, nil
+		}
+	}
+}
+
+func (s *Store) sweepBatch(ctx context.Context, before time.Time) (int, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: sweep: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	rows, err := tx.Query(ctx, `
+		UPDATE runs SET swept_at = now(), question = '', answer = ''
+		WHERE id IN (
+			SELECT id FROM runs
+			WHERE status IN ('succeeded', 'failed', 'canceled', 'interrupted')
+			  AND finished_at IS NOT NULL
+			  AND finished_at < $1
+			  AND swept_at IS NULL
+			ORDER BY finished_at
+			LIMIT $2
+			FOR UPDATE SKIP LOCKED
+		)
+		RETURNING id`, before, sweepBatch)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: sweep: mark runs: %w", err)
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("postgres: sweep: scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("postgres: sweep: rows: %w", err)
+	}
+	if len(ids) == 0 {
+		if err := tx.Commit(ctx); err != nil {
+			return 0, fmt.Errorf("postgres: sweep: commit: %w", err)
+		}
+		return 0, nil
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM run_events WHERE run_id = ANY($1)", ids); err != nil {
+		return 0, fmt.Errorf("postgres: sweep: delete events: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("postgres: sweep: commit: %w", err)
 	}
 	return len(ids), nil
 }

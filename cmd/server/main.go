@@ -123,16 +123,18 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	manager, err := runmgr.New(runmgr.Config{
-		MaxConcurrent: cfg.Server.MaxConcurrentRuns,
-		QueueSize:     cfg.Server.QueueSize,
-		RunTimeout:    time.Duration(cfg.Server.RunTimeoutSeconds) * time.Second,
-		Tenants:       policies,
-		Logger:        logger,
-		PollInterval:  time.Duration(cfg.Worker.PollIntervalMS) * time.Millisecond,
-		Heartbeat:     time.Duration(cfg.Worker.HeartbeatSeconds) * time.Second,
-		QueueTTL:      time.Duration(cfg.Worker.QueueTTLSeconds) * time.Second,
-		StaleAfter:    time.Duration(cfg.Worker.StaleAfterSeconds) * time.Second,
-		Metrics:       metricsRecorder,
+		MaxConcurrent:  cfg.Server.MaxConcurrentRuns,
+		QueueSize:      cfg.Server.QueueSize,
+		RunTimeout:     time.Duration(cfg.Server.RunTimeoutSeconds) * time.Second,
+		Tenants:        policies,
+		Logger:         logger,
+		PollInterval:   time.Duration(cfg.Worker.PollIntervalMS) * time.Millisecond,
+		Heartbeat:      time.Duration(cfg.Worker.HeartbeatSeconds) * time.Second,
+		QueueTTL:       time.Duration(cfg.Worker.QueueTTLSeconds) * time.Second,
+		StaleAfter:     time.Duration(cfg.Worker.StaleAfterSeconds) * time.Second,
+		Metrics:        metricsRecorder,
+		SweepRetention: time.Duration(cfg.Retention.Days) * 24 * time.Hour,
+		SweepInterval:  time.Duration(cfg.Retention.SweepMinutes) * time.Minute,
 	}, runner, runStore)
 	if err != nil {
 		printError(stderr, err)

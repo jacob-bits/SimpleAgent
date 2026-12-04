@@ -202,6 +202,80 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("sweep clears expired runs and keeps the ledger", func(t *testing.T) {
+		st := newStore(t)
+		oldFinished := baseTime.Add(time.Minute)
+		mustCreateAt(t, st, "old", "acme", baseTime)
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		if _, err := st.AppendEvent(ctx, "old", store.Event{Kind: "step", Step: 1}); err != nil {
+			t.Fatalf("AppendEvent: %v", err)
+		}
+		if err := st.FinishRun(ctx, "old", store.Outcome{
+			State:      run.StateSucceeded,
+			Answer:     "answer",
+			Usage:      store.Usage{Total: 15},
+			FinishedAt: oldFinished,
+		}); err != nil {
+			t.Fatalf("FinishRun: %v", err)
+		}
+
+		recentFinished := baseTime.Add(2 * time.Hour)
+		mustCreateAt(t, st, "recent", "acme", baseTime.Add(time.Hour))
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		if _, err := st.AppendEvent(ctx, "recent", store.Event{Kind: "step", Step: 1}); err != nil {
+			t.Fatalf("AppendEvent: %v", err)
+		}
+		if err := st.FinishRun(ctx, "recent", store.Outcome{State: run.StateFailed, Answer: "kept", FinishedAt: recentFinished}); err != nil {
+			t.Fatalf("FinishRun: %v", err)
+		}
+
+		// A queued run has not finished, so retention must leave it alone.
+		mustCreateAt(t, st, "queued", "acme", baseTime)
+
+		swept, err := st.Sweep(ctx, baseTime.Add(90*time.Minute))
+		if err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+		if swept != 1 {
+			t.Fatalf("Sweep = %d, want 1", swept)
+		}
+
+		expired, err := st.GetRun(ctx, "acme", "old")
+		if err != nil {
+			t.Fatalf("GetRun: %v", err)
+		}
+		if expired.SweptAt.IsZero() || expired.Question != "" || expired.Answer != "" {
+			t.Fatalf("swept run = %+v", expired)
+		}
+		if events, err := st.Events(ctx, "acme", "old", 0); err != nil || len(events) != 0 {
+			t.Fatalf("events after sweep = %+v, %v; want none", events, err)
+		}
+		if entries, err := st.Ledger(ctx, "acme", "old"); err != nil || len(entries) != 1 {
+			t.Fatalf("ledger after sweep = %+v, %v; want one row", entries, err)
+		}
+
+		kept, err := st.GetRun(ctx, "acme", "recent")
+		if err != nil {
+			t.Fatalf("GetRun: %v", err)
+		}
+		if !kept.SweptAt.IsZero() || kept.Question != "q" || kept.Answer != "kept" {
+			t.Fatalf("recent run = %+v", kept)
+		}
+		if events, err := st.Events(ctx, "acme", "recent", 0); err != nil || len(events) != 1 {
+			t.Fatalf("events of the recent run = %+v, %v; want one", events, err)
+		}
+		if queued, err := st.GetRun(ctx, "acme", "queued"); err != nil || queued.Question != "q" {
+			t.Fatalf("queued run = %+v, %v; want its question", queued, err)
+		}
+		if swept, err := st.Sweep(ctx, baseTime.Add(90*time.Minute)); err != nil || swept != 0 {
+			t.Fatalf("second Sweep = %d, %v; want 0", swept, err)
+		}
+	})
+
 	t.Run("oldest queued tracks the queue head", func(t *testing.T) {
 		st := newStore(t)
 		if _, ok, err := st.OldestQueued(ctx); err != nil || ok {

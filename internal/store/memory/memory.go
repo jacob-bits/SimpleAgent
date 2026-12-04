@@ -195,6 +195,28 @@ func (s *Store) Reap(_ context.Context, staleAfter time.Duration) (int, error) {
 	return reaped, nil
 }
 
+// Sweep implements store.Store. Only terminal runs finished before the cutoff
+// lose their events and prose; the run row itself stays.
+func (s *Store) Sweep(_ context.Context, before time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	swept := 0
+	for id, rec := range s.runs {
+		if !rec.State.Terminal() || !rec.SweptAt.IsZero() || rec.FinishedAt.IsZero() {
+			continue
+		}
+		if !rec.FinishedAt.Before(before) {
+			continue
+		}
+		rec.SweptAt = s.now()
+		rec.Question = ""
+		rec.Answer = ""
+		delete(s.events, id)
+		swept++
+	}
+	return swept, nil
+}
+
 // CountQueued implements store.Store.
 func (s *Store) CountQueued(context.Context) (int, error) {
 	s.mu.Lock()

@@ -100,6 +100,10 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, http.StatusNotFound, "RUN_NOT_FOUND", "run not found", false)
 		return
 	}
+	if !rec.SweptAt.IsZero() {
+		s.writeError(w, r, http.StatusGone, "RUN_EXPIRED", "run expired after its retention period", false)
+		return
+	}
 	s.writeJSON(w, http.StatusOK, runToDTO(rec))
 }
 

@@ -32,12 +32,13 @@ var ErrInvalidConfig = errors.New("invalid configuration")
 
 // Config is the root configuration object loaded from JSON.
 type Config struct {
-	LLM    LLMConfig    `json:"llm" mapstructure:"llm"`
-	Agent  AgentConfig  `json:"agent" mapstructure:"agent"`
-	Tools  ToolsConfig  `json:"tools" mapstructure:"tools"`
-	Server ServerConfig `json:"server" mapstructure:"server"`
-	Store  StoreConfig  `json:"store" mapstructure:"store"`
-	Worker WorkerConfig `json:"worker" mapstructure:"worker"`
+	LLM       LLMConfig       `json:"llm" mapstructure:"llm"`
+	Agent     AgentConfig     `json:"agent" mapstructure:"agent"`
+	Tools     ToolsConfig     `json:"tools" mapstructure:"tools"`
+	Server    ServerConfig    `json:"server" mapstructure:"server"`
+	Store     StoreConfig     `json:"store" mapstructure:"store"`
+	Worker    WorkerConfig    `json:"worker" mapstructure:"worker"`
+	Retention RetentionConfig `json:"retention" mapstructure:"retention"`
 }
 
 // LLMConfig configures the OpenAI-compatible Chat Completions adapter.
@@ -98,6 +99,13 @@ type WorkerConfig struct {
 	HeartbeatSeconds  int `json:"heartbeat_seconds" mapstructure:"heartbeat_seconds"`
 	QueueTTLSeconds   int `json:"queue_ttl_seconds" mapstructure:"queue_ttl_seconds"`
 	StaleAfterSeconds int `json:"stale_after_seconds" mapstructure:"stale_after_seconds"`
+}
+
+// RetentionConfig bounds how long a finished run keeps its events and prose.
+// The run header and the billing ledger are never removed.
+type RetentionConfig struct {
+	Days         int `json:"days" mapstructure:"days"`
+	SweepMinutes int `json:"sweep_minutes" mapstructure:"sweep_minutes"`
 }
 
 // StoreConfig selects where runs and their events are persisted.
@@ -169,6 +177,10 @@ func Default() *Config {
 			HeartbeatSeconds:  10,
 			QueueTTLSeconds:   600,
 			StaleAfterSeconds: 30,
+		},
+		Retention: RetentionConfig{
+			Days:         30,
+			SweepMinutes: 60,
 		},
 		Store: StoreConfig{
 			Driver: "memory",
@@ -317,6 +329,7 @@ func (c *Config) Validate() error {
 	c.validateServer(add)
 	c.validateStore(add)
 	c.validateWorker(add)
+	c.validateRetention(add)
 
 	if len(problems) == 0 {
 		return nil
@@ -383,6 +396,18 @@ func (c *Config) validateWorker(add func(string, ...any)) {
 	if w.StaleAfterSeconds < 3*w.HeartbeatSeconds {
 		add("worker.stale_after_seconds must be >= 3 * heartbeat_seconds (%d), got %d",
 			3*w.HeartbeatSeconds, w.StaleAfterSeconds)
+	}
+}
+
+// validateRetention keeps the sweeper from being configured into a no-op:
+// days 0 would delete everything the moment it finished.
+func (c *Config) validateRetention(add func(string, ...any)) {
+	r := c.Retention
+	if r.Days < 1 {
+		add("retention.days must be >= 1, got %d", r.Days)
+	}
+	if r.SweepMinutes < 1 {
+		add("retention.sweep_minutes must be >= 1, got %d", r.SweepMinutes)
 	}
 }
 
