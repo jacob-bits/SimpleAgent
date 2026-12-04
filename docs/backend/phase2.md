@@ -309,3 +309,18 @@ retention:
 契约测试（memory 与 postgres 各跑一遍）新增：`CountQueued` 对账、`CancelQueued` 的竞争语义、`Claim` 顺序与 `SKIP LOCKED`、`Heartbeat` 只更新持有者、`Reap` 只动过期行并写终态事件、幂等的同 hash / 不同 hash / 并发同 key、队列满。
 
 端到端：`kill -9` 后重启 → reaper 标 `interrupted`；同一 key 并发提交只产生一个 run；从 `Last-Event-ID` 续传能拿到断线期间的事件。
+
+### 15.7 3.1b 落地细节：抢占、读路径与队列过期
+
+> 2026-12-04 评审后补充。§15.5 的三行拆分不变，本节钉住 3.1b 的口径。
+
+**Close 与「留库」**：`Close` 的顺序固定为 /readyz 先 503 → 停止 Claim → 等本地 `running` 至多 `shutdown_seconds` → 退出；`queued` 行留在表里，由下一次启动 Claim。这条语义只在持久化 store 上成立（memory 重启即丢），因此必须配下面两条，否则「留库」只是把问题推迟：
+
+- **队列过期**：`runs` 增加 `deadline_at timestamptz`（迁移 `0002_run_deadline.sql`），`CreateRun` 写入 `created_at + worker.queue_ttl_seconds`（默认 600）。Claim 拿到行先比较：已过期就不执行，直接写终态失败 + 一条 stop 事件；未过期才执行。**执行预算仍是 `started_at + run_timeout`**，排队时间不吃执行预算。
+- **Close 顺序**：不变量是「先停接入、再排空本地 running、最后退出」；「执行完队列里的活再退出」被否决——关闭时间会变成 N×run_timeout，且多副本下没有「谁有权 drain 共享队列」的答案。
+
+**读路径**：`Manager.Get/List` 改为带 `ctx` 的签名，handler 传 `r.Context()`（已有 30s 请求超时）。**不用** `WithoutCancel`——它是给「必须活过请求」的写与审计用的，返回给客户端的读应随请求取消。
+
+**SSE 回放**：3.1b 继续用进程内 ring（此时 store 还是 memory，记录本身就在内存，语义自洽）；**3.2 必须把 backlog 换成 `store.Events(afterSeq)`**，并保持顺序：先挂 live 订阅 → 按 `seq` 回放 → 按 `seq` 去重。否则 Postgres 下重启后 run 还在、事件还在，但 SSE 回放不出来——这是最难排查的「看起来正常」的 bug。
+
+**StartRun 的删除条件**：只在引入 Claim 的同一 PR 里删（即 3.1b），并把契约测试从 `StartRun` 组替换为 claim 组：claim 成功迁移、重复 claim 不返回同一条、已 claim 的不可再 claim、claim 后 Finish 合法、claim 空队列返回 false。
