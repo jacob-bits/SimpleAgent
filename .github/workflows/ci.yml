@@ -51,10 +51,11 @@ jobs:
           git diff --exit-code go.mod go.sum
 
       - name: Dependency manifest check
-        # 每个非主模块都必须在 docs/dependency_policy.md §4 登记
+        # 每个直接依赖都必须在 docs/dependency_policy.md §4 登记；
+        # 传递依赖记在提案的依赖树里，不逐行登记
         run: |
           missing=0
-          for mod in $(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all); do
+          for mod in $(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all); do
             if ! grep -qF -- "$mod" docs/dependency_policy.md; then
               echo "::error::$mod is missing from docs/dependency_policy.md §4"
               missing=1
@@ -63,7 +64,7 @@ jobs:
           exit $missing
 
       - name: go test
-        run: go test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+        run: make test
 
       - name: Coverage gate
         run: make cover
@@ -87,7 +88,41 @@ jobs:
         run: go vet ./...
 
       - name: go test
-        run: go test -race -shuffle=on -count=1 ./...
+        run: go test -timeout=120s -race -shuffle=on -count=1 ./...
+
+  # 集成测试：真实 Postgres，跑 store 契约与迁移；单元测试里这些用例会 skip
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: simpleagent
+          POSTGRES_PASSWORD: simpleagent
+          POSTGRES_DB: simpleagent
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U simpleagent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go test (integration)
+        env:
+          TEST_DATABASE_URL: postgres://simpleagent:simpleagent@127.0.0.1:5432/simpleagent?sslmode=disable
+        run: make test-integration
 
   # 静态检查：独立 job，失败原因可与测试区分；job 名即 ruleset required check 的 context
   lint:
@@ -131,16 +166,13 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           "$(go env GOPATH)/bin/govulncheck" ./...
 
-  # 跨平台编译检查：readfile 里有 //go:build unix 的测试文件，平台差异值得盯住
-  build:
-    name: Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  # 跨平台编译检查：readfile 里有 //go:build unix 的测试文件，平台差异值得盯住。
+  # linux 已由上面的 test job 覆盖，这里只补另外两个平台。
+  # 两个名字就是 ruleset 的 required check context，改名会让 PR 卡在 Expected。
+  build-windows:
+    name: Build (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        # linux 已由上面的 test job 覆盖，这里只补另外两个
-        os: [macos-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -156,3 +188,52 @@ jobs:
 
       - name: go vet
         run: go vet ./...
+
+  # macOS 只在发布方向跑：指向 main 的 PR（发布 PR、热修 PR）与手动触发。
+  # 其余事件只跳过 job，不占用 macos runner 的排队时间；普通 PR 的 macos job
+  # 实测能排 15 分钟以上，而真正的 go build + go vet 只要 1 分钟左右。
+  # 跳过时检查结论是 skipped，GitHub 把 skipped 计为成功，required check 照样满足。
+  # 不要改成 workflow 级 branches/paths 过滤：那样检查不会上报，PR 会卡在 Expected。
+  build-macos:
+    name: Build (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go build
+        run: go build ./...
+
+      - name: go vet
+        run: go vet ./...
+  # PR 标题即 squash 后的提交信息（docs/pr-policy.md §3.2），而 release 的
+  # --generate-notes 正是从这些信息生成变更记录。标题不合规则发布说明也是坏的，
+  # 所以这条检查是"变更记录可追溯"的前提。
+  pr-title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Check the title follows Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [ "${#TITLE}" -gt 72 ]; then
+            echo "::error::PR 标题超过 72 字符（当前 ${#TITLE}）：$TITLE"
+            exit 1
+          fi
+          if ! printf '%s' "$TITLE" | grep -Eq '^(feat|fix|docs|chore|test|ci|build|refactor|perf|revert)(\([a-z0-9._-]+\))?: .+'; then
+            echo "::error::PR 标题必须形如 'type(scope): 摘要'，规则见 docs/pr-policy.md §3.2"
+            exit 1
+          fi

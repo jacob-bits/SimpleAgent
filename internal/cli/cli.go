@@ -165,7 +165,7 @@ func parseFlags(args []string, stdout, stderr io.Writer) (*parsedFlags, int) {
 }
 
 func registerFlags(fs *flag.FlagSet, opts *flagOptions) {
-	fs.StringVar(&opts.config, "config", "", "JSON configuration file; empty uses built-in defaults")
+	fs.StringVar(&opts.config, "config", "", "YAML configuration file (JSON also accepted); empty uses built-in defaults")
 	fs.StringVar(&opts.baseURL, "base-url", "", "OpenAI-compatible API base URL")
 	fs.StringVar(&opts.model, "model", "", "model name")
 	fs.Float64Var(&opts.temperature, "temperature", 0, "sampling temperature")
@@ -304,9 +304,9 @@ func printUsage(w io.Writer, fs *flag.FlagSet) {
 	fs.SetOutput(io.Discard)
 	_, _ = fmt.Fprintln(w)
 	_, _ = fmt.Fprintln(w, "Examples:")
-	_, _ = fmt.Fprintln(w, "  agent -config config.example.json \"根据 examples/notes.txt，项目代号是什么？\"")
-	_, _ = fmt.Fprintln(w, "  agent -config config.example.json -verbose \"主要风险是什么？\"")
-	_, _ = fmt.Fprintln(w, "  cat question.txt | agent -config config.example.json")
+	_, _ = fmt.Fprintln(w, "  agent -config config.example.yaml \"根据 examples/notes.txt，项目代号是什么？\"")
+	_, _ = fmt.Fprintln(w, "  agent -config config.example.yaml -verbose \"主要风险是什么？\"")
+	_, _ = fmt.Fprintln(w, "  cat question.txt | agent -config config.example.yaml")
 	_, _ = fmt.Fprintln(w, "  agent -- \"-question text\"")
 }
 

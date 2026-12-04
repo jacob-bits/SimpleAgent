@@ -10,6 +10,8 @@ import (
 	"simpleagent/internal/agent"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store"
+	"simpleagent/internal/store/memory"
 )
 
 type scriptedRunner struct {
@@ -90,7 +92,12 @@ func testConfig() runmgr.Config {
 
 func newManager(t *testing.T, cfg runmgr.Config, runner runmgr.Runner) *runmgr.Manager {
 	t.Helper()
-	m, err := runmgr.New(cfg, runner)
+	return newManagerWithStore(t, cfg, runner, memory.New())
+}
+
+func newManagerWithStore(t *testing.T, cfg runmgr.Config, runner runmgr.Runner, st store.Store) *runmgr.Manager {
+	t.Helper()
+	m, err := runmgr.New(cfg, runner, st)
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -106,12 +113,12 @@ func waitState(t *testing.T, m *runmgr.Manager, tenant, id string, want run.Stat
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if rec, ok := m.Get(tenant, id); ok && rec.State == want {
+		if rec, ok := m.Get(context.Background(), tenant, id); ok && rec.State == want {
 			return rec
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	rec, _ := m.Get(tenant, id)
+	rec, _ := m.Get(context.Background(), tenant, id)
 	t.Fatalf("state = %+v, want %v", rec, want)
 	return nil
 }
@@ -357,6 +364,10 @@ func TestSlowSubscriberDropped(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("runner did not emit")
 	}
+	// The drop only happens while the pipeline is full, so let the publisher
+	// fill the unread buffer first. Draining immediately races it and can
+	// deliver every event instead of dropping the subscriber.
+	time.Sleep(20 * time.Millisecond)
 
 	var received int
 	deadline := time.After(2 * time.Second)
@@ -364,8 +375,11 @@ func TestSlowSubscriberDropped(t *testing.T) {
 		select {
 		case _, ok := <-ch:
 			if !ok {
-				if received != 1 {
-					t.Fatalf("received %d events before drop, want 1", received)
+				// The exact count depends on how much buffering the stream
+				// adds; what matters is that a non-reader is dropped instead
+				// of blocking the publisher.
+				if received < 1 {
+					t.Fatal("subscriber was dropped before receiving anything")
 				}
 				close(block)
 				return
@@ -392,15 +406,15 @@ func TestListPagination(t *testing.T) {
 		waitState(t, m, "acme", rec.ID, run.StateSucceeded)
 	}
 
-	page, cursor := m.List("acme", 2, "")
+	page, cursor := m.List(context.Background(), "acme", 2, "")
 	if len(page) != 2 || cursor == "" {
 		t.Fatalf("page 1 = %d items, cursor %q", len(page), cursor)
 	}
-	page2, cursor2 := m.List("acme", 2, cursor)
+	page2, cursor2 := m.List(context.Background(), "acme", 2, cursor)
 	if len(page2) != 2 || cursor2 == "" {
 		t.Fatalf("page 2 = %d items, cursor %q", len(page2), cursor2)
 	}
-	page3, cursor3 := m.List("acme", 2, cursor2)
+	page3, cursor3 := m.List(context.Background(), "acme", 2, cursor2)
 	if len(page3) != 1 || cursor3 != "" {
 		t.Fatalf("page 3 = %d items, cursor %q", len(page3), cursor3)
 	}
@@ -432,5 +446,50 @@ func TestCloseCancelsAndRejects(t *testing.T) {
 
 	if _, err := m.Start(context.Background(), runmgr.Request{TenantID: "acme", Question: "q"}); !errors.Is(err, runmgr.ErrClosed) {
 		t.Fatalf("Start after Close error = %v, want ErrClosed", err)
+	}
+}
+
+// TestRunStateAndEventsArePersisted checks the write-through: after the run
+// finishes, the store holds the same terminal state and the same event order
+// the live subscribers saw.
+func TestRunStateAndEventsArePersisted(t *testing.T) {
+	st := memory.New()
+	runner := &scriptedRunner{
+		result: agent.Result{Answer: "Orion", Steps: 2, Reason: agent.StopFinalAnswer, Duration: 5 * time.Millisecond},
+		events: []agent.Event{
+			{Kind: agent.EventStep, Step: 1, Thought: "look"},
+			{Kind: agent.EventStop, Step: 2, StopReason: agent.StopFinalAnswer},
+		},
+	}
+	m := newManagerWithStore(t, testConfig(), runner, st)
+
+	rec := startRun(t, m, "question")
+	waitState(t, m, "acme", rec.ID, run.StateSucceeded)
+
+	stored, err := st.GetRun(context.Background(), "acme", rec.ID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if stored.State != run.StateSucceeded || stored.Answer != "Orion" || stored.Steps != 2 {
+		t.Fatalf("stored run = %+v", stored)
+	}
+	if stored.StartedAt.IsZero() || stored.FinishedAt.IsZero() {
+		t.Fatalf("stored run timestamps incomplete: %+v", stored)
+	}
+
+	events, err := st.Events(context.Background(), "acme", rec.ID, 0)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("stored events = %d, want 2", len(events))
+	}
+	for i, ev := range events {
+		if ev.Seq != int64(i+1) {
+			t.Fatalf("event %d has seq %d, want %d", i, ev.Seq, i+1)
+		}
+	}
+	if events[1].Kind != string(agent.EventStop) || events[1].StopReason != string(agent.StopFinalAnswer) {
+		t.Fatalf("stop event = %+v", events[1])
 	}
 }

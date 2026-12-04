@@ -355,7 +355,7 @@ Phase 2 落地方式：采用 Prometheus SDK 暴露 `/metrics`（2026-12-03 决�
 | [internal/config/config.go](../../internal/config/config.go) | `Config` 增加 `Server`；`Default()` 填默认值；`Validate()` 增加 `validateServer`（§3 规则 1-6）；新增 `DefaultMaxInputBytes` 常量 |
 | [internal/cli/cli.go](../../internal/cli/cli.go) | 内联装配改为 `app.BuildAgent(cfg, []string{cfg.Tools.AllowedRoot}, opts...)`；输入上限统一为 trim 后字节数，位置参数补检查（§6.1） |
 | [internal/run/run.go](../../internal/run/run.go) | 追加 `State` 与 `Terminal()` |
-| [config.example.json](../../config.example.json) | 增加 `server` 段（含 tenants 示例） |
+| [config.example.yaml](../../config.example.yaml) | 增加 `server` 段（含 tenants 示例） |
 | [README.md](../../README.md) | 服务启动与 API 摘要 |
 
 不改：`internal/agent`、`internal/tool`、`internal/llm`、`cmd/agent/main.go`、`go.mod`（仍零依赖）。
@@ -399,7 +399,7 @@ Phase 2 落地方式：采用 Prometheus SDK 暴露 `/metrics`（2026-12-03 决�
 1. `config`（含 `DefaultMaxInputBytes`）+ `run.State` + `app.BuildAgent` 抽取 + CLI 输入口径统一（唯一行为变化：位置参数超长开始报错）；
 2. `runmgr`（含单测）；
 3. `api` + `obs`（含 httptest/SSE 测试）；
-4. `cmd/server` + `config.example.json` + README（端到端）。
+4. `cmd/server` + `config.example.yaml` + README（端到端）。
 
 ## 14. 已决事项（2026-12-03）
 

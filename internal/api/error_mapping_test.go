@@ -16,12 +16,13 @@ import (
 	"simpleagent/internal/obs"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store/memory"
 )
 
 // newServerWith builds a server around a caller-supplied manager config.
 func newServerWith(t *testing.T, cfg runmgr.Config, runner runmgr.Runner, auth api.Authenticator) (*httptest.Server, *runmgr.Manager) {
 	t.Helper()
-	mgr, err := runmgr.New(cfg, runner)
+	mgr, err := runmgr.New(cfg, runner, memory.New())
 	if err != nil {
 		t.Fatalf("runmgr.New: %v", err)
 	}
@@ -86,7 +87,7 @@ func TestQueueFullResponse(t *testing.T) {
 	runner := &scriptedRunner{block: block, started: make(chan struct{}, 1)}
 	ts, _ := newServerWith(t, runmgr.Config{
 		MaxConcurrent: 1,
-		QueueSize:     0,
+		QueueSize:     1,
 		RunTimeout:    5 * time.Second,
 		Tenants:       map[string]runmgr.TenantPolicy{"acme": {AllowedRoots: []string{"/srv/acme"}}},
 	}, runner, fakeAuth{principal: run.Principal{TenantID: "acme"}})
@@ -100,9 +101,13 @@ func TestQueueFullResponse(t *testing.T) {
 		t.Fatal("first run did not start")
 	}
 
-	status, header, body := doHeaders(t, ts, http.MethodPost, "/v1/runs", `{"input":"second"}`)
-	if status != http.StatusTooManyRequests {
+	// One slot: the first run holds the worker, the second fills the queue.
+	if status, body := do(t, ts, http.MethodPost, "/v1/runs", `{"input":"second"}`); status != http.StatusAccepted {
 		t.Fatalf("second create = %d, body = %s", status, body)
+	}
+	status, header, body := doHeaders(t, ts, http.MethodPost, "/v1/runs", `{"input":"third"}`)
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("third create = %d, body = %s", status, body)
 	}
 	if code := errorCode(t, body); code != "TOO_MANY_RUNS" {
 		t.Fatalf("code = %q, want TOO_MANY_RUNS", code)

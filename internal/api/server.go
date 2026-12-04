@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"simpleagent/internal/config"
+	"simpleagent/internal/metrics"
 	"simpleagent/internal/obs"
 	"simpleagent/internal/run"
 	"simpleagent/internal/runmgr"
@@ -25,6 +26,9 @@ const (
 	defaultListLimit = 50
 	maxListLimit     = 200
 	maxBodyBytes     = 6*config.DefaultMaxInputBytes + 8<<10
+	// readyPingTimeout bounds the readiness probe's database call so a hung
+	// store fails the probe instead of hanging it.
+	readyPingTimeout = 500 * time.Millisecond
 )
 
 // Deps are the Server dependencies.
@@ -33,6 +37,8 @@ type Deps struct {
 	Auth    Authenticator
 	Logger  *slog.Logger
 	Now     func() time.Time
+	// Metrics enables /metrics and the HTTP counters. Nil leaves both off.
+	Metrics *metrics.Metrics
 }
 
 // Server implements the Phase 1 HTTP API.
@@ -59,7 +65,7 @@ func New(deps Deps) (*Server, error) {
 
 // Handler returns the middleware-wrapped handler.
 func (s *Server) Handler() http.Handler {
-	return requestIDMiddleware(recoverer(s.deps.Logger, accessLog(s.deps.Logger, s.routes())))
+	return requestIDMiddleware(recoverer(s.deps.Logger, s.accessLog(s.routes())))
 }
 
 // routes wires the API surface. chi owns path matching, route groups and
@@ -81,6 +87,9 @@ func (s *Server) routes() http.Handler {
 	})
 	r.Get("/healthz", s.handleHealthz)
 	r.Get("/readyz", s.handleReadyz)
+	if s.deps.Metrics != nil {
+		r.Get("/metrics", s.deps.Metrics.Handler().ServeHTTP)
+	}
 	return r
 }
 
@@ -137,6 +146,11 @@ func (s *Server) writeMappedError(w http.ResponseWriter, r *http.Request, err er
 	if status == http.StatusInternalServerError {
 		message = "internal error"
 	}
+	if errors.Is(err, runmgr.ErrStoreUnavailable) {
+		// The store error is for the logs; the client gets the class of
+		// failure, not the driver's message.
+		message = "store unavailable"
+	}
 	s.writeError(w, r, status, code, message, retryable)
 }
 
@@ -171,16 +185,27 @@ func recoverer(logger *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
+func (s *Server) accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
+		// chi creates its routing context inside its own ServeHTTP. Seeding one
+		// here is what lets this outer middleware read the matched pattern
+		// afterwards; chi reuses it instead of pooling a new one.
+		r = r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, chi.NewRouteContext()))
 		next.ServeHTTP(sw, r)
 		status := sw.status
 		if status == 0 {
 			status = http.StatusOK
 		}
-		obs.From(r.Context(), logger).Info("http.request",
+		// chi fills the route pattern in while matching; anything unmatched
+		// collapses into one label so a scanner cannot blow up cardinality.
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		if route == "" {
+			route = "unmatched"
+		}
+		s.deps.Metrics.HTTPRequest(route, status, time.Since(start))
+		obs.From(r.Context(), s.deps.Logger).Info("http.request",
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", status,
