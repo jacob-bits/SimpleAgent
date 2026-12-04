@@ -4,6 +4,7 @@ package memory
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -12,11 +13,17 @@ import (
 )
 
 // Store is concurrency-safe.
+type lease struct {
+	workerID string
+	at       time.Time
+}
+
 type Store struct {
 	mu     sync.Mutex
 	now    func() time.Time
 	runs   map[string]*store.Run
 	events map[string][]store.RecordedEvent
+	leases map[string]lease
 }
 
 // New returns an empty store that timestamps events with time.Now.
@@ -31,6 +38,7 @@ func NewWithClock(now func() time.Time) *Store {
 		now:    now,
 		runs:   make(map[string]*store.Run),
 		events: make(map[string][]store.RecordedEvent),
+		leases: make(map[string]lease),
 	}
 }
 
@@ -68,8 +76,9 @@ func (s *Store) GetRun(ctx context.Context, tenantID, id string) (store.Run, err
 	return cloneRun(rec), nil
 }
 
-// StartRun implements store.Store.
-func (s *Store) StartRun(ctx context.Context, id string, at time.Time) error {
+// StartRun implements store.Store. Claim is the queue-aware successor; this
+// transition stays until the runmgr switch lands.
+func (s *Store) StartRun(_ context.Context, id string, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, ok := s.runs[id]
@@ -82,6 +91,125 @@ func (s *Store) StartRun(ctx context.Context, id string, at time.Time) error {
 	rec.State = run.StateRunning
 	rec.StartedAt = at
 	return nil
+}
+
+// Claim implements store.Store. One process owns the queue, so the mutex is
+// the whole "SKIP LOCKED" story: pick the oldest queued run and take it.
+func (s *Store) Claim(ctx context.Context, workerID string) (store.Run, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *store.Run
+	for _, rec := range s.runs {
+		if rec.State != run.StateQueued {
+			continue
+		}
+		if best == nil || rec.CreatedAt.Before(best.CreatedAt) ||
+			(rec.CreatedAt.Equal(best.CreatedAt) && rec.ID < best.ID) {
+			best = rec
+		}
+	}
+	if best == nil {
+		return store.Run{}, false, nil
+	}
+	at := s.now()
+	best.State = run.StateRunning
+	best.StartedAt = at
+	s.leases[best.ID] = lease{workerID: workerID, at: at}
+	return cloneRun(best), true, nil
+}
+
+// Heartbeat implements store.Store. Only the worker that claimed the run may
+// refresh it.
+func (s *Store) Heartbeat(_ context.Context, id, workerID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.runs[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	held, ok := s.leases[id]
+	if !ok || held.workerID != workerID || rec.State != run.StateRunning {
+		return store.ErrConflict
+	}
+	held.at = s.now()
+	s.leases[id] = held
+	return nil
+}
+
+// CountQueued implements store.Store.
+func (s *Store) CountQueued(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	queued := 0
+	for _, rec := range s.runs {
+		if rec.State == run.StateQueued {
+			queued++
+		}
+	}
+	return queued, nil
+}
+
+// CancelQueued implements store.Store. It reports whether this call closed a
+// queued run, which is what keeps the admission counter exact.
+func (s *Store) CancelQueued(_ context.Context, tenantID, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.runs[id]
+	if !ok || rec.TenantID != tenantID {
+		return false, store.ErrNotFound
+	}
+	if rec.State != run.StateQueued {
+		return false, nil
+	}
+	now := s.now()
+	rec.State = run.StateCanceled
+	rec.FinishedAt = now
+	rec.Failure = &store.Failure{Code: "CANCELED", Message: "run canceled"}
+	delete(s.leases, id)
+	return true, nil
+}
+
+// ListRuns implements store.Store.
+func (s *Store) ListRuns(_ context.Context, tenantID string, q store.ListQuery) ([]store.Run, string, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	s.mu.Lock()
+	recs := make([]store.Run, 0, len(s.runs))
+	for _, rec := range s.runs {
+		if rec.TenantID == tenantID {
+			recs = append(recs, cloneRun(rec))
+		}
+	}
+	s.mu.Unlock()
+
+	sort.Slice(recs, func(i, j int) bool {
+		if recs[i].CreatedAt.Equal(recs[j].CreatedAt) {
+			return recs[i].ID > recs[j].ID
+		}
+		return recs[i].CreatedAt.After(recs[j].CreatedAt)
+	})
+
+	start := 0
+	if q.Cursor != "" {
+		for i, rec := range recs {
+			if rec.ID == q.Cursor {
+				start = i + 1
+				break
+			}
+		}
+	}
+	end := start + limit
+	if end > len(recs) {
+		end = len(recs)
+	}
+	page := recs[start:end]
+	next := ""
+	if end < len(recs) && len(page) > 0 {
+		next = page[len(page)-1].ID
+	}
+	return page, next, nil
 }
 
 // FinishRun implements store.Store. Only a non-terminal run can be finished.
@@ -104,6 +232,7 @@ func (s *Store) FinishRun(ctx context.Context, id string, out store.Outcome) err
 	rec.Steps = out.Steps
 	rec.Duration = out.Duration
 	rec.FinishedAt = out.FinishedAt
+	delete(s.leases, id)
 	if out.Failure != nil {
 		failure := *out.Failure
 		rec.Failure = &failure

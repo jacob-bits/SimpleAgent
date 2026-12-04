@@ -225,7 +225,7 @@ retention:
 4. 结算账本 + `/metrics` + 保留期 sweeper + `/readyz` 探活。
 5. 文档收口：stack / readiness 更新、phase2 从设计稿转已实施。
 
-第 0–2 步已落地；第 3 步拆成两个 PR（见 §15.5），4–5 未开始。
+第 0–2 步已落地；第 3 步拆成三个 PR（见 §15.5），4–5 未开始。
 
 ## 14. 已决事项（2026-12-04）
 
@@ -292,14 +292,17 @@ retention:
 - 条件更新 `WHERE status='queued'`：命中 → 终态 `canceled`、计数 -1、返回成功；
 - 与 Claim 竞争时输的一方走 running 路径：本地有记录就 `cancel()`，没有就返回 `ErrNotCancelable`。
 
-### 15.5 实现拆分（两个 PR）
+### 15.5 实现拆分（三个 PR）
+
+原计划把第 3 步拆成「claim+心跳」与「reaper+幂等」两份。实现时发现 store 契约扩展与编排改造的评审面差别太大——一个没有调用方、行为不变，一个换掉运行时队列——合成一个 PR 反而难审。改成三份，每份都能独立合并、独立回滚：
 
 | PR | 内容 | 独立可合并 |
 |---|---|---|
-| 3.1 | `Claim` + `Heartbeat` + 准入计数（`CountQueued` / `CancelQueued`）+ 移除内存队列 + 读路径切 store | 是。已知窗口：不发生 reaper，崩溃留下的 `running` 行要等 3.2 |
-| 3.2 | reaper + `interrupted`（§15.3 三处）+ 幂等键（store + API） | 是 |
+| 3.1a | store 契约扩展：`Claim` / `Heartbeat` / `CountQueued` / `CancelQueued` / `ListRuns` + 契约测试（`StartRun` 暂时保留，3.1b 用 `Claim` 取代后再删） | 是。无调用方，行为不变 |
+| 3.1b | runmgr：抢占循环、心跳、准入计数、移除内存队列、读路径切 store | 是。已知窗口：没有 reaper，崩溃留下的 `running` 行要等 3.2 |
+| 3.2 | reaper + `interrupted`（§15.3 三处）+ 幂等键 | 是 |
 
-3.1 上线后尽快接 3.2；中间的 `running` 僵尸行是已知状态，文档写清。
+3.1b 上线后尽快接 3.2；中间的 `running` 僵尸行是已知状态，文档写清。
 
 ### 15.6 测试补充
 
