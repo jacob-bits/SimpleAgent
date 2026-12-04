@@ -38,6 +38,8 @@ type Run struct {
 	CreatedAt  time.Time
 	StartedAt  time.Time
 	FinishedAt time.Time
+	// Deadline is the queue deadline copied from NewRun.
+	Deadline   time.Time
 	Answer     string
 	StopReason string
 	Steps      int
@@ -52,6 +54,9 @@ type NewRun struct {
 	Principal run.Principal
 	Question  string
 	CreatedAt time.Time
+	// Deadline bounds how long the run may wait in the queue. Zero means no
+	// deadline.
+	Deadline time.Time
 }
 
 // Outcome is the terminal result written by FinishRun.

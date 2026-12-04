@@ -37,6 +37,7 @@ type Config struct {
 	Tools  ToolsConfig  `json:"tools" mapstructure:"tools"`
 	Server ServerConfig `json:"server" mapstructure:"server"`
 	Store  StoreConfig  `json:"store" mapstructure:"store"`
+	Worker WorkerConfig `json:"worker" mapstructure:"worker"`
 }
 
 // LLMConfig configures the OpenAI-compatible Chat Completions adapter.
@@ -88,6 +89,13 @@ type ServerConfig struct {
 // TenantConfig maps one tenant to the filesystem roots its runs may read.
 type TenantConfig struct {
 	AllowedRoots []string `json:"allowed_roots" mapstructure:"allowed_roots"`
+}
+
+// WorkerConfig tunes queue polling and the run lease.
+type WorkerConfig struct {
+	PollIntervalMS   int `json:"poll_interval_ms" mapstructure:"poll_interval_ms"`
+	HeartbeatSeconds int `json:"heartbeat_seconds" mapstructure:"heartbeat_seconds"`
+	QueueTTLSeconds  int `json:"queue_ttl_seconds" mapstructure:"queue_ttl_seconds"`
 }
 
 // StoreConfig selects where runs and their events are persisted.
@@ -152,6 +160,11 @@ func Default() *Config {
 			RunTimeoutSeconds: 120,
 			ShutdownSeconds:   15,
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
+		},
+		Worker: WorkerConfig{
+			PollIntervalMS:   500,
+			HeartbeatSeconds: 10,
+			QueueTTLSeconds:  600,
 		},
 		Store: StoreConfig{
 			Driver: "memory",
@@ -299,6 +312,7 @@ func (c *Config) Validate() error {
 
 	c.validateServer(add)
 	c.validateStore(add)
+	c.validateWorker(add)
 
 	if len(problems) == 0 {
 		return nil
@@ -347,6 +361,20 @@ func (c *Config) validateServer(add func(string, ...any)) {
 				add("server.tenants[%q].allowed_roots[%d] is empty", name, i)
 			}
 		}
+	}
+}
+
+// validateWorker checks the polling and lease settings.
+func (c *Config) validateWorker(add func(string, ...any)) {
+	w := c.Worker
+	if w.PollIntervalMS < 50 || w.PollIntervalMS > 5000 {
+		add("worker.poll_interval_ms must be 50-5000, got %d", w.PollIntervalMS)
+	}
+	if w.HeartbeatSeconds < 1 {
+		add("worker.heartbeat_seconds must be >= 1, got %d", w.HeartbeatSeconds)
+	}
+	if w.QueueTTLSeconds < 1 {
+		add("worker.queue_ttl_seconds must be >= 1, got %d", w.QueueTTLSeconds)
 	}
 }
 

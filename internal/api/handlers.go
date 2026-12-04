@@ -62,7 +62,7 @@ func (s *Server) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	principal, _ := principalFrom(r.Context())
-	rec, ok := s.deps.Manager.Get(principal.TenantID, chi.URLParam(r, "id"))
+	rec, ok := s.deps.Manager.Get(r.Context(), principal.TenantID, chi.URLParam(r, "id"))
 	if !ok {
 		s.writeError(w, r, http.StatusNotFound, "RUN_NOT_FOUND", "run not found", false)
 		return
@@ -86,7 +86,7 @@ func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 
-	records, next := s.deps.Manager.List(principal.TenantID, limit, r.URL.Query().Get("cursor"))
+	records, next := s.deps.Manager.List(r.Context(), principal.TenantID, limit, r.URL.Query().Get("cursor"))
 	items := make([]runDTO, 0, len(records))
 	for _, rec := range records {
 		items = append(items, runToDTO(rec))
@@ -105,7 +105,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		s.writeMappedError(w, r, err)
 		return
 	}
-	if rec, ok := s.deps.Manager.Get(principal.TenantID, id); ok {
+	if rec, ok := s.deps.Manager.Get(r.Context(), principal.TenantID, id); ok {
 		s.writeJSON(w, http.StatusAccepted, runToDTO(rec))
 		return
 	}

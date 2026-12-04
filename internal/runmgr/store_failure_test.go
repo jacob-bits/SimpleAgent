@@ -72,7 +72,7 @@ func TestStartReturnsTheStoreError(t *testing.T) {
 	if _, err := m.Start(context.Background(), runmgr.Request{TenantID: "acme", Question: "q"}); err == nil {
 		t.Fatal("Start() error = nil, want the store error")
 	}
-	if records, _ := m.List("acme", 10, ""); len(records) != 0 {
+	if records, _ := m.List(context.Background(), "acme", 10, ""); len(records) != 0 {
 		t.Fatalf("List() = %d runs, want none", len(records))
 	}
 }
@@ -104,9 +104,15 @@ func TestStoreFailuresDoNotBreakTheRun(t *testing.T) {
 			m := newManagerWithStore(t, quietConfig(), runner, fs)
 
 			rec := startRun(t, m, "q")
-			done := waitState(t, m, "acme", rec.ID, run.StateSucceeded)
-			if done.Result.Answer != "ok" {
-				t.Fatalf("answer = %q, want ok", done.Result.Answer)
+			if tt.name == "finish" {
+				// The run executes and produces its step event, but the
+				// terminal write fails, so the store keeps it running.
+				waitEvent(t, fs.Store, "acme", rec.ID, 1)
+			} else {
+				done := waitState(t, m, "acme", rec.ID, run.StateSucceeded)
+				if done.Result.Answer != "ok" {
+					t.Fatalf("answer = %q, want ok", done.Result.Answer)
+				}
 			}
 			stored, err := fs.GetRun(context.Background(), "acme", rec.ID)
 			if err != nil {
@@ -149,4 +155,17 @@ func TestQueueFullClosesTheRunEvenWhenTheStoreFails(t *testing.T) {
 		t.Fatalf("third Start error = %v, want ErrQueueFull", err)
 	}
 	close(block)
+}
+
+// waitEvent blocks until the run has at least n persisted events.
+func waitEvent(t *testing.T, st store.Store, tenantID, id string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if events, err := st.Events(context.Background(), tenantID, id, 0); err == nil && len(events) >= n {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("run %s never produced %d event(s)", id, n)
 }

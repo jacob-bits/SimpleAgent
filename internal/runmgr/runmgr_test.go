@@ -113,12 +113,12 @@ func waitState(t *testing.T, m *runmgr.Manager, tenant, id string, want run.Stat
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if rec, ok := m.Get(tenant, id); ok && rec.State == want {
+		if rec, ok := m.Get(context.Background(), tenant, id); ok && rec.State == want {
 			return rec
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	rec, _ := m.Get(tenant, id)
+	rec, _ := m.Get(context.Background(), tenant, id)
 	t.Fatalf("state = %+v, want %v", rec, want)
 	return nil
 }
@@ -399,15 +399,15 @@ func TestListPagination(t *testing.T) {
 		waitState(t, m, "acme", rec.ID, run.StateSucceeded)
 	}
 
-	page, cursor := m.List("acme", 2, "")
+	page, cursor := m.List(context.Background(), "acme", 2, "")
 	if len(page) != 2 || cursor == "" {
 		t.Fatalf("page 1 = %d items, cursor %q", len(page), cursor)
 	}
-	page2, cursor2 := m.List("acme", 2, cursor)
+	page2, cursor2 := m.List(context.Background(), "acme", 2, cursor)
 	if len(page2) != 2 || cursor2 == "" {
 		t.Fatalf("page 2 = %d items, cursor %q", len(page2), cursor2)
 	}
-	page3, cursor3 := m.List("acme", 2, cursor2)
+	page3, cursor3 := m.List(context.Background(), "acme", 2, cursor2)
 	if len(page3) != 1 || cursor3 != "" {
 		t.Fatalf("page 3 = %d items, cursor %q", len(page3), cursor3)
 	}

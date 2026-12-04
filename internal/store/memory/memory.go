@@ -59,6 +59,7 @@ func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, erro
 		State:     run.StateQueued,
 		Question:  in.Question,
 		CreatedAt: in.CreatedAt,
+		Deadline:  in.Deadline,
 	}
 	s.runs[in.ID] = &rec
 	return cloneRun(&rec), nil

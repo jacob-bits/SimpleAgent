@@ -63,6 +63,11 @@ func TestDefault(t *testing.T) {
 			ShutdownSeconds:   15,
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
 		},
+		Worker: config.WorkerConfig{
+			PollIntervalMS:   500,
+			HeartbeatSeconds: 10,
+			QueueTTLSeconds:  600,
+		},
 		Store: config.StoreConfig{
 			Driver: "memory",
 			Postgres: config.PostgresConfig{
@@ -615,5 +620,31 @@ func TestLoadStoreSection(t *testing.T) {
 	}
 	if cfg.Store.Postgres.Port != 5432 || cfg.Store.Postgres.ConnectTimeoutSeconds != 5 {
 		t.Fatalf("defaults lost: %+v", cfg.Store.Postgres)
+	}
+}
+
+func TestWorkerValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*config.Config)
+		want   string
+	}{
+		{"poll too small", func(c *config.Config) { c.Worker.PollIntervalMS = 10 }, "poll_interval_ms"},
+		{"poll too large", func(c *config.Config) { c.Worker.PollIntervalMS = 60000 }, "poll_interval_ms"},
+		{"no heartbeat", func(c *config.Config) { c.Worker.HeartbeatSeconds = 0 }, "heartbeat_seconds"},
+		{"no queue ttl", func(c *config.Config) { c.Worker.QueueTTLSeconds = 0 }, "queue_ttl_seconds"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := config.Default()
+			tt.mutate(cfg)
+			err := cfg.Validate()
+			if err == nil {
+				t.Fatal("Validate() error = nil, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %q, want it to contain %q", err, tt.want)
+			}
+		})
 	}
 }
