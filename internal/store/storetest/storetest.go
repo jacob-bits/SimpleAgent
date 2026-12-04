@@ -91,6 +91,7 @@ func Run(t *testing.T, newStore Factory) {
 			StopReason: "final_answer",
 			Steps:      2,
 			Duration:   time.Second,
+			Usage:      store.Usage{Prompt: 10, Completion: 5, Total: 15},
 			FinishedAt: time.Now(),
 		}
 		if err := st.FinishRun(ctx, "run-1", out); err != nil {
@@ -100,7 +101,7 @@ func Run(t *testing.T, newStore Factory) {
 		if err != nil {
 			t.Fatalf("GetRun: %v", err)
 		}
-		if got.State != run.StateSucceeded || got.Answer != "Orion" || got.Steps != 2 {
+		if got.State != run.StateSucceeded || got.Answer != "Orion" || got.Steps != 2 || got.Usage.Total != 15 {
 			t.Fatalf("run after finish = %+v", got)
 		}
 		if d := got.StartedAt.Sub(first.StartedAt); d < -time.Millisecond || d > time.Millisecond {

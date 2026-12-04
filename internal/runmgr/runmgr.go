@@ -892,6 +892,13 @@ func outcomeOf(rec *record) store.Outcome {
 		StopReason: string(rec.Result.Reason),
 		Steps:      rec.Result.Steps,
 		Duration:   rec.Result.Duration,
+		Usage: store.Usage{
+			Prompt:     rec.Result.Usage.PromptTokens,
+			Completion: rec.Result.Usage.CompletionTokens,
+			Total:      rec.Result.Usage.TotalTokens,
+			CacheHit:   rec.Result.Usage.PromptCacheHitTokens,
+			CacheMiss:  rec.Result.Usage.PromptCacheMissTokens,
+		},
 		FinishedAt: rec.FinishedAt,
 	}
 	if rec.Failure != nil {

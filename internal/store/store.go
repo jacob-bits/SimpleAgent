@@ -47,6 +47,7 @@ type Run struct {
 	StopReason string
 	Steps      int
 	Duration   time.Duration
+	Usage      Usage
 	Failure    *Failure
 }
 
@@ -67,8 +68,18 @@ type NewRun struct {
 }
 
 // Outcome is the terminal result written by FinishRun.
+// Usage is the token accounting settled with a terminal transition.
+type Usage struct {
+	Prompt     int
+	Completion int
+	Total      int
+	CacheHit   int
+	CacheMiss  int
+}
+
 type Outcome struct {
 	State      run.State
+	Usage      Usage
 	Answer     string
 	StopReason string
 	Steps      int
