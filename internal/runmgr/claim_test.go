@@ -397,3 +397,69 @@ func TestStartKeyedReplaysTheOriginalRun(t *testing.T) {
 func scriptedAnswerResult() agent.Result {
 	return agent.Result{Answer: "ok", Reason: agent.StopFinalAnswer}
 }
+
+// TestSubscribeReplaysFromTheStore covers a restart: a new manager has no local
+// history, so the backlog comes from the store.
+func TestSubscribeReplaysFromTheStore(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New()
+	events := []agent.Event{
+		{Kind: agent.EventStep, Step: 1},
+		{Kind: agent.EventStep, Step: 2},
+	}
+	first := newManagerWithStore(t, testConfig(), &scriptedRunner{
+		result: scriptedResult(), events: events,
+	}, st)
+	rec := startRun(t, first, "q")
+	waitState(t, first, "acme", rec.ID, run.StateSucceeded)
+	if err := first.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	second := newManagerWithStore(t, testConfig(), &scriptedRunner{}, st)
+	ch, unsubscribe, err := second.Subscribe("acme", rec.ID, 0)
+	if err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	defer unsubscribe()
+
+	var seqs []int64
+	for ev := range ch {
+		seqs = append(seqs, ev.Seq)
+	}
+	if len(seqs) != 2 || seqs[0] != 1 || seqs[1] != 2 {
+		t.Fatalf("replayed seqs = %v, want [1 2]", seqs)
+	}
+
+	partial, _, err := second.Subscribe("acme", rec.ID, 1)
+	if err != nil {
+		t.Fatalf("Subscribe(after 1): %v", err)
+	}
+	count := 0
+	for range partial {
+		count++
+	}
+	if count != 1 {
+		t.Fatalf("replayed %d events after seq 1, want 1", count)
+	}
+}
+
+func scriptedResult() agent.Result {
+	return agent.Result{Answer: "ok", Reason: agent.StopFinalAnswer}
+}
+
+// eventsErrorStore fails the replay read.
+type eventsErrorStore struct{ store.Store }
+
+func (e *eventsErrorStore) Events(context.Context, string, string, int64) ([]store.RecordedEvent, error) {
+	return nil, errors.New("boom")
+}
+
+func TestSubscribeReportsReplayErrors(t *testing.T) {
+	m := newManagerWithStore(t, testConfig(), &scriptedRunner{block: make(chan struct{}), started: make(chan struct{}, 1)}, &eventsErrorStore{Store: memory.New()})
+	rec := startRun(t, m, "q")
+	waitState(t, m, "acme", rec.ID, run.StateRunning)
+	if _, _, err := m.Subscribe("acme", rec.ID, 0); err == nil {
+		t.Fatal("Subscribe with a failing Events = nil, want error")
+	}
+}
