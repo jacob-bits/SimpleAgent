@@ -101,7 +101,6 @@ type Config struct {
 type record struct {
 	mu sync.Mutex
 	Record
-	events       []Event
 	subs         map[chan Event]struct{}
 	cancel       context.CancelFunc
 	cancelReason string
@@ -488,41 +487,120 @@ func (m *Manager) Cancel(tenantID, id string) error {
 	return ErrNotCancelable
 }
 
-// Subscribe replays buffered events after afterSeq and then streams live ones.
-// The channel closes when the run reaches a terminal state or the subscriber
-// falls too far behind.
+// Subscribe replays the run's events from the store after afterSeq and then
+// streams live ones. The live subscription is registered before the backlog is
+// read, so nothing published in between is lost; events already in the backlog
+// are dropped by sequence number. The channel closes when the run reaches a
+// terminal state or the subscriber falls too far behind.
 func (m *Manager) Subscribe(tenantID, id string, afterSeq int64) (<-chan Event, func(), error) {
-	rec, ok := m.lookup(tenantID, id)
-	if !ok {
-		return nil, nil, ErrNotFound
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.baseCtx), 2*time.Second)
+	defer cancel()
+	stored, err := m.store.GetRun(ctx, tenantID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, ErrNotFound
+		}
+		return nil, nil, err
 	}
-	rec.mu.Lock()
-	defer rec.mu.Unlock()
+	rec := m.recordFor(stored)
 
-	backlog := make([]Event, 0, len(rec.events))
-	for _, ev := range rec.events {
-		if ev.Seq > afterSeq {
-			backlog = append(backlog, ev)
+	live := make(chan Event, m.cfg.SubBuffer)
+	rec.mu.Lock()
+	terminal := rec.State.Terminal()
+	if !terminal {
+		rec.subs[live] = struct{}{}
+	}
+	rec.mu.Unlock()
+
+	backlog, err := m.store.Events(ctx, tenantID, id, afterSeq)
+	if err != nil {
+		if !terminal {
+			rec.mu.Lock()
+			delete(rec.subs, live)
+			rec.mu.Unlock()
+			close(live)
+		}
+		return nil, nil, err
+	}
+
+	out := make(chan Event, len(backlog)+m.cfg.SubBuffer)
+	last := afterSeq
+	for _, ev := range backlog {
+		out <- Event{Seq: ev.Seq, Time: ev.At, Agent: agentEvent(ev)}
+		if ev.Seq > last {
+			last = ev.Seq
 		}
 	}
-	ch := make(chan Event, len(backlog)+m.cfg.SubBuffer)
-	for _, ev := range backlog {
-		ch <- ev
+	if terminal {
+		close(out)
+		return out, func() {}, nil
 	}
-	if rec.State.Terminal() {
-		close(ch)
-		return ch, func() {}, nil
-	}
-	rec.subs[ch] = struct{}{}
+
+	go func() {
+		defer close(out)
+		// A subscriber that stops reading is dropped instead of blocking the
+		// publisher; publish then stops fanning out when its buffer fills.
+		defer func() {
+			rec.mu.Lock()
+			defer rec.mu.Unlock()
+			if _, ok := rec.subs[live]; ok {
+				delete(rec.subs, live)
+				close(live)
+			}
+		}()
+		for ev := range live {
+			if ev.Seq <= last {
+				continue
+			}
+			select {
+			case out <- ev:
+			default:
+				return
+			}
+		}
+	}()
 	unsubscribe := func() {
 		rec.mu.Lock()
 		defer rec.mu.Unlock()
-		if _, ok := rec.subs[ch]; ok {
-			delete(rec.subs, ch)
-			close(ch)
+		if _, ok := rec.subs[live]; ok {
+			delete(rec.subs, live)
+			close(live)
 		}
 	}
-	return ch, unsubscribe, nil
+	return out, unsubscribe, nil
+}
+
+// recordFor returns the local record for a stored run, creating a placeholder
+// for runs this process did not create (for example after a restart).
+func (m *Manager) recordFor(r store.Run) *record {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rec, ok := m.runs[r.ID]; ok {
+		return rec
+	}
+	rec := &record{Record: *recordFromStore(r), subs: make(map[chan Event]struct{})}
+	m.runs[r.ID] = rec
+	return rec
+}
+
+// agentEvent turns a persisted event back into the live shape.
+func agentEvent(rec store.RecordedEvent) agent.Event {
+	out := agent.Event{
+		Kind:        agent.EventKind(rec.Kind),
+		Step:        rec.Step,
+		Thought:     rec.Thought,
+		Action:      rec.Action,
+		ActionInput: rec.ActionInput,
+		Final:       rec.Final,
+		Status:      rec.Status,
+		Observation: rec.Observation,
+		Control:     rec.Control,
+		StopReason:  agent.StopReason(rec.StopReason),
+	}
+	if rec.Error != "" {
+		out.Err = errors.New(rec.Error)
+	}
+	return out
 }
 
 // Close stops intake and waits for in-flight runs, cancelling them when ctx
@@ -747,10 +825,6 @@ func (m *Manager) publish(rec *record, ev agent.Event) {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	out := Event{Seq: seq, Time: m.now(), Agent: ev}
-	rec.events = append(rec.events, out)
-	if len(rec.events) > m.cfg.EventBuffer {
-		rec.events = append([]Event(nil), rec.events[len(rec.events)-m.cfg.EventBuffer:]...)
-	}
 	for ch := range rec.subs {
 		select {
 		case ch <- out:
