@@ -64,7 +64,7 @@ jobs:
           exit $missing
 
       - name: go test
-        run: go test -race -shuffle=on -count=1 -covermode=atomic -coverprofile=coverage.out ./...
+        run: make test
 
       - name: Coverage gate
         run: make cover
@@ -88,7 +88,7 @@ jobs:
         run: go vet ./...
 
       - name: go test
-        run: go test -race -shuffle=on -count=1 ./...
+        run: go test -timeout=120s -race -shuffle=on -count=1 ./...
 
   # 集成测试：真实 Postgres，跑 store 契约与迁移；单元测试里这些用例会 skip
   integration:
@@ -216,3 +216,24 @@ jobs:
 
       - name: go vet
         run: go vet ./...
+  # PR 标题即 squash 后的提交信息（docs/pr-policy.md §3.2），而 release 的
+  # --generate-notes 正是从这些信息生成变更记录。标题不合规则发布说明也是坏的，
+  # 所以这条检查是"变更记录可追溯"的前提。
+  pr-title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Check the title follows Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [ "${#TITLE}" -gt 72 ]; then
+            echo "::error::PR 标题超过 72 字符（当前 ${#TITLE}）：$TITLE"
+            exit 1
+          fi
+          if ! printf '%s' "$TITLE" | grep -Eq '^(feat|fix|docs|chore|test|ci|build|refactor|perf|revert)(\([a-z0-9._-]+\))?: .+'; then
+            echo "::error::PR 标题必须形如 'type(scope): 摘要'，规则见 docs/pr-policy.md §3.2"
+            exit 1
+          fi

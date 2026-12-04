@@ -8,11 +8,19 @@ linters:
   enable:
     - bodyclose
     - errorlint
+    # 安全类扫描：每条告警要么修掉，要么写一条带理由的 //nolint:gosec，
+    # 不用 exclude-rules 整类消音（否则就是假门禁）。
+    - gosec
     - misspell
     - nilerr
     - nolintlint
     - unconvert
     - usestdlibvars
+  settings:
+    nolintlint:
+      # 抑制必须写明理由与具体 linter，避免 nolint 变成静音开关。
+      require-explanation: true
+      require-specific: true
 
 issues:
   max-issues-per-linter: 0

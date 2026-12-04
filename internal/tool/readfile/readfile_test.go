@@ -47,10 +47,10 @@ func (tt *testTool) execute(ctx context.Context, body string) (tool.ToolResult, 
 
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
 }
@@ -282,13 +282,13 @@ func TestExecuteSizeAndEncoding(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "exact.txt"), "12345678")
 	writeTestFile(t, filepath.Join(root, "too-big.txt"), "123456789")
-	if err := os.WriteFile(filepath.Join(root, "invalid.bin"), []byte{0xff, 0xfe}, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "invalid.bin"), []byte{0xff, 0xfe}, 0o600); err != nil {
 		t.Fatalf("write invalid.bin: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "nul.bin"), []byte("a\x00b"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "nul.bin"), []byte("a\x00b"), 0o600); err != nil {
 		t.Fatalf("write nul.bin: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "nul-invalid.bin"), []byte{0x00, 0xff}, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "nul-invalid.bin"), []byte{0x00, 0xff}, 0o600); err != nil {
 		t.Fatalf("write nul-invalid.bin: %v", err)
 	}
 
@@ -360,6 +360,7 @@ func TestExecuteReadOnly(t *testing.T) {
 	if !before.ModTime().Equal(after.ModTime()) {
 		t.Fatalf("modtime changed: %v -> %v", before.ModTime(), after.ModTime())
 	}
+	//nolint:gosec // 测试读取自己刚写入的夹具文件
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read after: %v", err)
