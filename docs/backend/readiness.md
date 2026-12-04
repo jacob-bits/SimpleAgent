@@ -1,14 +1,14 @@
 # 后端化前置要求：基础建设检查
 
-> 日期：2026-12-03 · 最近重跑：2026-12-04（Phase 2 落地后）· 状态：检查结论，仅改文档
+> 日期：2026-12-03 · 最近重跑：2026-12-04（Phase 2 落地后，含三轮修复）· 状态：检查结论，仅改文档
 > 口径：`golang-how-to` 的 project-layout / lint / testing / continuous-integration 检查表，逐项对照实际文件与本机实测
 > 上游：[后端化缺口分析](overview.md)
 
 ## 0. 结论
 
-P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫描、依赖清单门禁、版本号与发布流水线都已落地，集成测试分层随 Phase 2 的 Postgres store 补齐。剩下的 4 项缺失全在 P2 计划里（goleak、benchmark、nightly fuzz、SECURITY.md）；另有 3 项部分达标（模块路径、配置忽略规则、`t.Parallel`）。
+P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫描、依赖清单门禁、版本号与发布流水线都已落地，集成测试分层随 Phase 2 的 Postgres store 补齐。剩下的 3 项缺失全在 P2 计划里（goleak、benchmark、nightly fuzz）；另有 2 项部分达标（模块路径、`t.Parallel`）。
 
-59 项检查：**52 项达标 / 3 项部分达标 / 4 项缺失**。
+59 项检查：**54 项达标 / 2 项部分达标 / 3 项缺失**。
 
 ## 1. 与后端化的关系
 
@@ -18,14 +18,14 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 
 ## 2. 检查结果
 
-### 2.1 项目骨架（8 项：6 ✅ / 2 ⚠️）
+### 2.1 项目骨架（8 项：7 ✅ / 1 ⚠️）
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
 | A1 | `cmd/` + `internal/` 布局 | ✅ | [cmd/agent](../../cmd/agent/main.go) 与 [cmd/server](../../cmd/server/main.go) 只做组装；分包与 [DESIGN.md](../../DESIGN.md) §3 一致 |
 | A2 | 模块路径 | ⚠️ | [go.mod](../../go.mod) 是 `module simpleagent`，不是仓库 URL；`go install` 不可用 |
 | A3 | Makefile | ✅ | check / fmt / fix / vet / build / test / cross，与 CI 命令同源 |
-| A4 | .gitignore | ⚠️ | 覆盖 `*.out`、`.env`、`.agent/`、`.scratch/`、`/dist/`；但配置示例已迁 YAML，规则仍只写 `config.json`，本地 `config.yaml` 若填了 `llm.api_key` 会被跟踪（缺一行 `config.yaml`） |
+| A4 | .gitignore | ✅ | 覆盖 `*.out`、`.env`、`.agent/`、`.scratch/`、`/dist/`，以及本地配置 `config.json` / `config.yaml` / `config.yml`；示例文件 `config.example.yaml` 仍可提交 |
 | A5 | .golangci.yml | ✅ | 根目录配置在；linter 集合与版本见 [dependency_policy](../dependency_policy.md) §4.2 |
 | A6 | .editorconfig | ✅ | 根目录：UTF-8、LF、结尾换行、去尾随空白；Go 与 Makefile 用 tab，YAML/JSON/MD 用 2 空格 |
 | A7 | LICENSE | ✅ | MIT，见 [LICENSE](../../LICENSE) |
@@ -97,7 +97,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | F5 | 密钥扫描 | ✅ | GitHub 侧 secret scanning + push protection 均 enabled（non-provider patterns 与 validity checks 关闭，当前够用） |
 | F6 | Dependabot 安全更新 | ✅ | `automated-security-fixes` 已开启，配合 `.github/dependabot.yml` |
 
-### 2.7 文档与协作（12 项：11 ✅ / 1 ❌）
+### 2.7 文档与协作（12 项：12 ✅）
 
 | # | 条目 | 结论 | 依据 / 差距 |
 |---|---|---|---|
@@ -111,16 +111,14 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | G8 | CODEOWNERS | ✅ | 核心路径点名到维护者 |
 | G9 | 评审流程 | ✅ | 分诊、门禁、评论规范、合并决策 |
 | G10 | AGENTS.md | ✅ | 红线、检索顺序、文档治理 |
-| G11 | SECURITY.md | ❌ | 无漏洞上报渠道（有安全边界却无披露政策） |
+| G11 | SECURITY.md | ✅ | 根目录 [SECURITY.md](../../SECURITY.md)：支持范围、GitHub 私有上报（PVR 已开启并有验证命令）、72 小时尽力确认、在/不在范围内的边界清单 |
 | G12 | 文档索引一致性 | ✅ | README 设计文档列表已包含 `mcp.md`、`backend/overview.md`、`backend/phase1.md`、`backend/phase2.md` 与本报告 |
 
 ## 3. 优先级
 
 ### P2：随 Phase 2/3
 
-1. goleak、benchmark、nightly fuzz、`-timeout` 显式化、.editorconfig、SECURITY.md。
-2. `config.yaml` 补进 `.gitignore`（见 A4）：一行改动，避免本地配置里的密钥被跟踪。
-3. 集成测试分层已在 Phase 2 落地，不再列为待办：`//go:build integration` + `TEST_DATABASE_URL`，`make test-integration`。
+1. goleak、benchmark、nightly fuzz。
 
 ### 当前不建议补
 
@@ -149,5 +147,6 @@ gh api repos/jacob-bits/SimpleAgent/rulesets --jq '.[] | {name, enforcement}'
 - 重跑后更新日期、各表结论与 §0 的统计数字；已修复项保留在表中改标 ✅，并删除对应优先级条目。
 - 更正记录：2026-12-03 修正 E9。此前用 classic protection API 查询，ruleset 保护不体现在该端点，误判为未受保护；同时同步 G3/G12、统计数字与 P0 列表。
 - 更正记录：2026-12-04 重跑。P0/P1 全部完成（lint、LICENSE、覆盖率门槛、govulncheck、Dependabot、版本号、发布流水线、Go 版本策略、chi 与依赖清单门禁），统计从 33/6/20 变为 48/6/5；同步 A1/A5/A7/C3/C4/D5/E6、各节小计、§3 与 §4。
+- 更正记录：2026-12-04 第四次重跑。A4 补 `config.yaml` / `config.yml` 忽略规则 ⚠️→✅；G11 落地 `SECURITY.md` ❌→✅，同时打开 GitHub 私有漏洞上报（仓库设置，不在 diff 里，`SECURITY.md` 的维护者操作记录留有验证命令）。统计 52/3/4 → 54/2/3。
 - 更正记录：2026-12-04 第三次重跑（关闭低成本项）。A6 加 `.editorconfig` ❌→✅；D12 显式 `-timeout` ⚠️→✅（`make test` 120s、集成 300s，CI 的 Test job 改调 `make test`）；C4 启用 gosec ⚠️→✅（14 条基线逐条处理：修 8、带理由 nolint 6，无整类排除；`nolintlint` 强制理由与具体 linter）；A8 改为「版本号 / 变更记录可追溯」并 ⚠️→✅——变更记录由 GitHub Release 自动生成，前提是 PR 标题合规，新增 CI 的 `PR title` job 校验并进 ruleset。统计 48/6/5 → 52/3/4。
 - 更正记录：2026-12-04 第二次重跑（Phase 2 落地后）。D13 集成测试分层 ⚠️→✅；E9 补上 Integration（本表此前只列 6 项，ruleset 实际要求 7 项）；A8 记录 `v0.1.0` 已打；A4 新发现 `config.yaml` 未忽略（⚠️）；C4 更正 staticcheck 已由 `standard` 集覆盖；D1/D2/D5 换成当前实测（279 Test / 43 文件 / 79 `t.Run` / 总覆盖 90.20%）；E1 补 `dev` 触发；F5 补两项关闭的安全增强；G3/G12 补 phase1/phase2。总计仍为 48/6/5（A4 ✅→⚠️ 与 D13 ⚠️→✅ 相互抵消）。

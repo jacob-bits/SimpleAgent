@@ -191,6 +191,10 @@ examples/           演示文本
 - LLM 失败不自动重试；解析失败不自动修复。
 - MCP 客户端目前只有设计文档（[docs/mcp.md](docs/mcp.md)），尚未实现；当前版本仍只内置只读 `read_file`。
 
+## 安全
+
+漏洞上报走 GitHub 的私有通道（Security → Report a vulnerability），范围与响应预期见 [SECURITY.md](SECURITY.md)。
+
 ## 设计文档
 
 - [总体设计](DESIGN.md)
