@@ -14,7 +14,7 @@
 
 | # | 决策 | 阶段 | 状态 | 说明 |
 |---|---|---|---|---|
-| 1 | Postgres 单库，不加 Redis | Phase 2（沿用 overview） | 已定待实施 | 队列用 `SKIP LOCKED`；跨副本限流不在当前范围 |
+| 1 | Postgres 单库，不加 Redis | Phase 2（沿用 overview） | 实施中（第 2 步） | 驱动 pgx 已接入、schema 与迁移已落地；队列 `SKIP LOCKED` 与账本在第 3–4 步 |
 | 2 | 指标采用 Prometheus SDK | Phase 2（沿用 phase1） | 已定待实施 | 已同步 [phase1.md](phase1.md#L348) §8；取代原先“不引 SDK”的方案；指标清单不变 |
 | 3 | 引入 OpenTelemetry | P1（沿用 overview） | 已定待实施 | span：run → step → llm/tool；exporter/采样待定 |
 | 4 | 单实例是当前全部 | 当前 | 已定（范围） | 不做多副本/共享配额；未来重开需重新选型 |
@@ -87,7 +87,7 @@
 
 | 方向 | 决策 | 登记状态 | 提案待补 |
 |---|---|---|---|
-| Postgres | 单库（Phase 2） | 未登记 | 驱动、迁移工具、连接池参数 |
+| Postgres | 单库（Phase 2） | 已登记 `adopted`（pgx v5.13.0） | 迁移自写：`embed` + `schema_migrations` + advisory lock |
 | 指标 | Prometheus SDK（Phase 2） | 未登记 | 具体模块/版本、直方图桶 |
 | 追踪 | OpenTelemetry（P1） | 未登记 | 模块组合/exporter、采样、资源属性 |
 | 认证 | OIDC（Phase 2） | 未登记 | OIDC 库、claims/scope 映射 |
@@ -130,6 +130,7 @@ go list -m all                       # 期望只输出 simpleagent
 | `github.com/go-chi/chi/v5` | `v5.5.0` | 模块 | HTTP 路由与中间件（决策 7） | 已生效 |
 | `github.com/spf13/viper` | `v1.21.0` | 模块 | 配置文件读取、格式识别与层级合并（决策 8） | 已生效 |
 | `github.com/go-viper/mapstructure/v2` | `v2.4.0` | 模块（viper 解码器） | 结构体解码与未知键检查；关闭弱类型输入 | 已生效 |
+| `github.com/jackc/pgx/v5` | `v5.13.0` | 模块 | Postgres 驱动、连接池、事务（`store/postgres`） | 已生效 |
 | `golang.org/x/vuln/cmd/govulncheck` | `v1.10.0` | CI 工具 | 依赖与标准库漏洞扫描 | 已生效 |
 | `golangci-lint` | `v2.15.0` | 开发/CI 工具 | 静态检查 | 已生效 |
 | `actions/checkout` | `v7` | CI Action | 检出代码 | 已生效 |

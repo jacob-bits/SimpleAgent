@@ -29,3 +29,18 @@ server:
   run_timeout_seconds: 120
   shutdown_seconds: 15
   api_keys_env: SIMPLEAGENT_API_KEYS
+
+# 运行态持久化：memory 重启即丢（本地默认）；postgres 需要先建库。
+store:
+  driver: memory
+  # driver 改成 postgres 时启用下面的配置（dsn_env 与 host/database 二选一）：
+  # postgres:
+  #   dsn_env: SIMPLEAGENT_DATABASE_URL
+  #   max_conns: 8
+  #   connect_timeout_seconds: 5
+  #   host: 127.0.0.1
+  #   port: 5432
+  #   database: simpleagent
+  #   user: simpleagent
+  #   sslmode: disable
+  #   password_env: SIMPLEAGENT_DB_PASSWORD

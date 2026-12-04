@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"simpleagent/internal/config"
+	"simpleagent/internal/obs"
 )
 
 // mockLLM replays canned assistant messages through an OpenAI-compatible
@@ -539,5 +541,28 @@ func TestRunVersion(t *testing.T) {
 	}
 	if !strings.HasPrefix(stdout.String(), "server ") || !strings.Contains(stdout.String(), "commit") {
 		t.Fatalf("stdout = %q, want the build version line", stdout.String())
+	}
+}
+
+func TestOpenStoreDefaultsToMemory(t *testing.T) {
+	cfg := config.Default()
+	st, err := openStore(context.Background(), cfg, obs.New(slog.LevelError, io.Discard))
+	if err != nil {
+		t.Fatalf("openStore: %v", err)
+	}
+	defer func() { _ = st.Close(context.Background()) }()
+	if err := st.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping: %v", err)
+	}
+}
+
+func TestOpenStoreRejectsMissingDSN(t *testing.T) {
+	cfg := config.Default()
+	cfg.Store.Driver = "postgres"
+	cfg.Store.Postgres.DSNEnv = "SIMPLEAGENT_TEST_DSN"
+	t.Setenv("SIMPLEAGENT_TEST_DSN", "")
+
+	if _, err := openStore(context.Background(), cfg, obs.New(slog.LevelError, io.Discard)); err == nil {
+		t.Fatal("openStore() error = nil, want a missing-dsn error")
 	}
 }

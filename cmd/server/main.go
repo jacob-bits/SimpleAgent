@@ -29,7 +29,9 @@ import (
 	"simpleagent/internal/config"
 	"simpleagent/internal/obs"
 	"simpleagent/internal/runmgr"
+	"simpleagent/internal/store"
 	"simpleagent/internal/store/memory"
+	"simpleagent/internal/store/postgres"
 	"simpleagent/internal/version"
 )
 
@@ -105,15 +107,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitUse
 	}
 
+	runStore, err := openStore(ctx, cfg, logger)
+	if err != nil {
+		printError(stderr, err)
+		return exitUse
+	}
+	defer func() { _ = runStore.Close(context.Background()) }()
+
 	manager, err := runmgr.New(runmgr.Config{
 		MaxConcurrent: cfg.Server.MaxConcurrentRuns,
 		QueueSize:     cfg.Server.QueueSize,
 		RunTimeout:    time.Duration(cfg.Server.RunTimeoutSeconds) * time.Second,
 		Tenants:       policies,
 		Logger:        logger,
-		// Phase 2 wires the store from configuration; until then the server
-		// keeps runs in memory.
-	}, runner, memory.New())
+	}, runner, runStore)
 	if err != nil {
 		printError(stderr, err)
 		return exitUse
@@ -206,6 +213,41 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	logger.Info("server.stopped")
 	return code
+}
+
+// openStore builds the configured persistence. A postgres store is opened and
+// migrated before the listener starts, so a bad database fails at startup; the
+// memory store is for local runs and says so.
+func openStore(ctx context.Context, cfg *config.Config, logger *slog.Logger) (store.Store, error) {
+	switch cfg.Store.Driver {
+	case "postgres":
+		dsn, err := cfg.ResolvePostgresDSN()
+		if err != nil {
+			return nil, err
+		}
+		st, err := postgres.Open(ctx, postgres.Config{
+			DSN:            dsn,
+			MaxConns:       int32(cfg.Store.Postgres.MaxConns),
+			MinConns:       int32(cfg.Store.Postgres.MinConns),
+			ConnectTimeout: time.Duration(cfg.Store.Postgres.ConnectTimeoutSeconds) * time.Second,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := st.Migrate(ctx); err != nil {
+			_ = st.Close(ctx)
+			return nil, err
+		}
+		logger.Info("store.ready",
+			"driver", "postgres",
+			"host", cfg.Store.Postgres.Host,
+			"database", cfg.Store.Postgres.Database,
+		)
+		return st, nil
+	default:
+		logger.Warn("store.memory: runs do not survive a restart")
+		return memory.New(), nil
+	}
 }
 
 // tenantNames returns the configured tenant set for the authenticator.

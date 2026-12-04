@@ -1,0 +1,407 @@
+// Package postgres implements store.Store on PostgreSQL.
+//
+// Every method owns its transaction: callers see complete intents, never half
+// a transition. The event stream is the source of truth; the runs row is the
+// materialised current state.
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"simpleagent/internal/run"
+	"simpleagent/internal/store"
+	"simpleagent/migrations"
+)
+
+// migrateLockKey serialises concurrent migrations across processes. The value
+// is arbitrary but must stay stable.
+const migrateLockKey int64 = 0x5369_6d70_6c65 // "Simple"
+
+// Config configures Open.
+type Config struct {
+	DSN            string
+	MaxConns       int32
+	MinConns       int32
+	ConnectTimeout time.Duration
+}
+
+// Store is concurrency-safe.
+type Store struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
+
+// Open connects and verifies the database. It does not migrate; call Migrate.
+func Open(ctx context.Context, cfg Config) (*Store, error) {
+	if strings.TrimSpace(cfg.DSN) == "" {
+		return nil, errors.New("postgres: dsn is required")
+	}
+	poolCfg, err := pgxpool.ParseConfig(cfg.DSN)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: parse dsn: %w", err)
+	}
+	if cfg.MaxConns > 0 {
+		poolCfg.MaxConns = cfg.MaxConns
+	}
+	if cfg.MinConns > 0 {
+		poolCfg.MinConns = cfg.MinConns
+	}
+	if cfg.ConnectTimeout > 0 {
+		poolCfg.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: open: %w", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("postgres: ping: %w", err)
+	}
+	return &Store{pool: pool, now: time.Now}, nil
+}
+
+// Close implements store.Store.
+func (s *Store) Close(context.Context) error {
+	s.pool.Close()
+	return nil
+}
+
+// Ping implements store.Store.
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
+// Migrate applies the embedded migrations that are not recorded yet. An
+// advisory lock serialises concurrent starters.
+func (s *Store) Migrate(ctx context.Context) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres: migrate: acquire: %w", err)
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", migrateLockKey); err != nil {
+		return fmt.Errorf("postgres: migrate: lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", migrateLockKey)
+	}()
+
+	if _, err := conn.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version    bigint PRIMARY KEY,
+			name       text NOT NULL,
+			applied_at timestamptz NOT NULL
+		)`); err != nil {
+		return fmt.Errorf("postgres: migrate: version table: %w", err)
+	}
+	applied, err := s.appliedVersions(ctx, conn)
+	if err != nil {
+		return err
+	}
+
+	entries, err := migrations.FS.ReadDir(".")
+	if err != nil {
+		return fmt.Errorf("postgres: migrate: read dir: %w", err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		version, err := migrationVersion(name)
+		if err != nil {
+			return err
+		}
+		if applied[version] {
+			continue
+		}
+		sql, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			return fmt.Errorf("postgres: migrate: read %s: %w", name, err)
+		}
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("postgres: migrate %s: begin: %w", name, err)
+		}
+		// The simple protocol is what allows one file to hold several
+		// statements.
+		if _, err := tx.Exec(ctx, string(sql), pgx.QueryExecModeSimpleProtocol); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("postgres: migrate %s: %w", name, err)
+		}
+		if _, err := tx.Exec(ctx,
+			"INSERT INTO schema_migrations (version, name, applied_at) VALUES ($1, $2, $3)",
+			version, name, s.now()); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("postgres: migrate %s: record: %w", name, err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("postgres: migrate %s: commit: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) appliedVersions(ctx context.Context, conn *pgxpool.Conn) (map[int64]bool, error) {
+	rows, err := conn.Query(ctx, "SELECT version FROM schema_migrations")
+	if err != nil {
+		return nil, fmt.Errorf("postgres: migrate: list versions: %w", err)
+	}
+	defer rows.Close()
+	applied := make(map[int64]bool)
+	for rows.Next() {
+		var version int64
+		if err := rows.Scan(&version); err != nil {
+			return nil, fmt.Errorf("postgres: migrate: scan version: %w", err)
+		}
+		applied[version] = true
+	}
+	return applied, rows.Err()
+}
+
+func migrationVersion(name string) (int64, error) {
+	prefix, _, ok := strings.Cut(name, "_")
+	if !ok {
+		return 0, fmt.Errorf("postgres: migrate: %q does not start with <version>_", name)
+	}
+	version, err := strconv.ParseInt(prefix, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: migrate: %q has a non-numeric version: %w", name, err)
+	}
+	return version, nil
+}
+
+// CreateRun implements store.Store.
+func (s *Store) CreateRun(ctx context.Context, in store.NewRun) (store.Run, error) {
+	scopes := in.Principal.Scopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	scopesJSON, err := json.Marshal(scopes)
+	if err != nil {
+		return store.Run{}, fmt.Errorf("postgres: create run: scopes: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO runs (id, tenant_id, principal_user, principal_scopes, status, question, created_at)
+		VALUES ($1, $2, $3, $4, 'queued', $5, $6)`,
+		in.ID, in.TenantID, in.Principal.UserID, scopesJSON, in.Question, in.CreatedAt)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return store.Run{}, store.ErrConflict
+		}
+		return store.Run{}, fmt.Errorf("postgres: create run: %w", err)
+	}
+	return store.Run{
+		ID:        in.ID,
+		TenantID:  in.TenantID,
+		Principal: in.Principal,
+		State:     run.StateQueued,
+		Question:  in.Question,
+		CreatedAt: in.CreatedAt,
+	}, nil
+}
+
+const runColumns = `id, tenant_id, principal_user, principal_scopes, status, question, answer,
+	stop_reason, steps, duration_ms, failure_code, failure_message,
+	created_at, started_at, finished_at`
+
+// GetRun implements store.Store.
+func (s *Store) GetRun(ctx context.Context, tenantID, id string) (store.Run, error) {
+	row := s.pool.QueryRow(ctx,
+		"SELECT "+runColumns+" FROM runs WHERE id = $1 AND tenant_id = $2", id, tenantID)
+	rec, err := scanRun(row)
+	if err != nil {
+		return store.Run{}, err
+	}
+	return rec, nil
+}
+
+func scanRun(row pgx.Row) (store.Run, error) {
+	var (
+		rec        store.Run
+		userID     string
+		scopesJSON []byte
+		status     string
+		steps      int
+		durationMS int64
+		failCode   string
+		failMsg    string
+		started    *time.Time
+		finished   *time.Time
+	)
+	err := row.Scan(&rec.ID, &rec.TenantID, &userID, &scopesJSON, &status, &rec.Question,
+		&rec.Answer, &rec.StopReason, &steps, &durationMS, &failCode, &failMsg,
+		&rec.CreatedAt, &started, &finished)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.Run{}, store.ErrNotFound
+	}
+	if err != nil {
+		return store.Run{}, fmt.Errorf("postgres: scan run: %w", err)
+	}
+	rec.Principal = run.Principal{TenantID: rec.TenantID, UserID: userID}
+	if len(scopesJSON) > 0 {
+		if err := json.Unmarshal(scopesJSON, &rec.Principal.Scopes); err != nil {
+			return store.Run{}, fmt.Errorf("postgres: scan run scopes: %w", err)
+		}
+	}
+	rec.State = run.State(status)
+	rec.Steps = steps
+	rec.Duration = time.Duration(durationMS) * time.Millisecond
+	if started != nil {
+		rec.StartedAt = *started
+	}
+	if finished != nil {
+		rec.FinishedAt = *finished
+	}
+	if failCode != "" {
+		rec.Failure = &store.Failure{Code: failCode, Message: failMsg}
+	}
+	return rec, nil
+}
+
+// StartRun implements store.Store.
+func (s *Store) StartRun(ctx context.Context, id string, at time.Time) error {
+	tag, err := s.pool.Exec(ctx,
+		"UPDATE runs SET status = 'running', started_at = $2 WHERE id = $1 AND status = 'queued'",
+		id, at)
+	if err != nil {
+		return fmt.Errorf("postgres: start run: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	return s.missedOrConfused(ctx, id)
+}
+
+// FinishRun implements store.Store.
+func (s *Store) FinishRun(ctx context.Context, id string, out store.Outcome) error {
+	if !out.State.Terminal() {
+		return store.ErrConflict
+	}
+	var failCode, failMsg string
+	if out.Failure != nil {
+		failCode, failMsg = out.Failure.Code, out.Failure.Message
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE runs
+		SET status = $2, answer = $3, stop_reason = $4, steps = $5, duration_ms = $6,
+		    failure_code = $7, failure_message = $8, finished_at = $9
+		WHERE id = $1 AND status IN ('queued', 'running')`,
+		id, string(out.State), out.Answer, out.StopReason, out.Steps,
+		out.Duration.Milliseconds(), failCode, failMsg, out.FinishedAt)
+	if err != nil {
+		return fmt.Errorf("postgres: finish run: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	return s.missedOrConfused(ctx, id)
+}
+
+// missedOrConfused reports ErrNotFound when the run does not exist and
+// ErrConflict when it does but the transition did not apply.
+func (s *Store) missedOrConfused(ctx context.Context, id string) error {
+	var exists int
+	err := s.pool.QueryRow(ctx, "SELECT 1 FROM runs WHERE id = $1", id).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: look up run: %w", err)
+	}
+	return store.ErrConflict
+}
+
+// AppendEvent implements store.Store. The row lock on the run serialises the
+// sequence allocation for concurrent appenders.
+func (s *Store) AppendEvent(ctx context.Context, id string, ev store.Event) (int64, error) {
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: append event: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: append event: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	var status string
+	err = tx.QueryRow(ctx, "SELECT status FROM runs WHERE id = $1 FOR UPDATE", id).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, store.ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("postgres: append event: lock run: %w", err)
+	}
+	if run.State(status).Terminal() {
+		return 0, store.ErrConflict
+	}
+
+	var seq int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO run_events (run_id, seq, at, kind, payload)
+		VALUES ($1, (SELECT coalesce(max(seq), 0) + 1 FROM run_events WHERE run_id = $1), $2, $3, $4)
+		RETURNING seq`, id, s.now(), ev.Kind, payload).Scan(&seq)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: append event: insert: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("postgres: append event: commit: %w", err)
+	}
+	return seq, nil
+}
+
+// Events implements store.Store.
+func (s *Store) Events(ctx context.Context, tenantID, id string, after int64) ([]store.RecordedEvent, error) {
+	var exists int
+	err := s.pool.QueryRow(ctx, "SELECT 1 FROM runs WHERE id = $1 AND tenant_id = $2", id, tenantID).Scan(&exists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, store.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: events: look up run: %w", err)
+	}
+
+	rows, err := s.pool.Query(ctx,
+		"SELECT seq, at, payload FROM run_events WHERE run_id = $1 AND seq > $2 ORDER BY seq", id, after)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: events: query: %w", err)
+	}
+	defer rows.Close()
+
+	var out []store.RecordedEvent
+	for rows.Next() {
+		var (
+			seq     int64
+			at      time.Time
+			payload []byte
+			ev      store.Event
+		)
+		if err := rows.Scan(&seq, &at, &payload); err != nil {
+			return nil, fmt.Errorf("postgres: events: scan: %w", err)
+		}
+		if err := json.Unmarshal(payload, &ev); err != nil {
+			return nil, fmt.Errorf("postgres: events: decode payload: %w", err)
+		}
+		out = append(out, store.RecordedEvent{Seq: seq, At: at, Event: ev})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: events: rows: %w", err)
+	}
+	return out, nil
+}
