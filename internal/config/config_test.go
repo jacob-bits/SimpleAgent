@@ -64,9 +64,10 @@ func TestDefault(t *testing.T) {
 			APIKeysEnv:        "SIMPLEAGENT_API_KEYS",
 		},
 		Worker: config.WorkerConfig{
-			PollIntervalMS:   500,
-			HeartbeatSeconds: 10,
-			QueueTTLSeconds:  600,
+			PollIntervalMS:    500,
+			HeartbeatSeconds:  10,
+			QueueTTLSeconds:   600,
+			StaleAfterSeconds: 30,
 		},
 		Store: config.StoreConfig{
 			Driver: "memory",

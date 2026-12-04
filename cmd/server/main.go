@@ -123,6 +123,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		PollInterval:  time.Duration(cfg.Worker.PollIntervalMS) * time.Millisecond,
 		Heartbeat:     time.Duration(cfg.Worker.HeartbeatSeconds) * time.Second,
 		QueueTTL:      time.Duration(cfg.Worker.QueueTTLSeconds) * time.Second,
+		StaleAfter:    time.Duration(cfg.Worker.StaleAfterSeconds) * time.Second,
 	}, runner, runStore)
 	if err != nil {
 		printError(stderr, err)

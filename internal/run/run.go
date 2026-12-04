@@ -61,12 +61,15 @@ const (
 	StateSucceeded State = "succeeded"
 	StateFailed    State = "failed"
 	StateCanceled  State = "canceled"
+	// StateInterrupted is a terminal state written by the reaper when a worker
+	// stopped heartbeating: the infrastructure failed, not the run itself.
+	StateInterrupted State = "interrupted"
 )
 
 // Terminal reports whether the run has reached a final state.
 func (s State) Terminal() bool {
 	switch s {
-	case StateSucceeded, StateFailed, StateCanceled:
+	case StateSucceeded, StateFailed, StateCanceled, StateInterrupted:
 		return true
 	default:
 		return false

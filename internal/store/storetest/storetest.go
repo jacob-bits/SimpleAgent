@@ -174,6 +174,46 @@ func Run(t *testing.T, newStore Factory) {
 		}
 	})
 
+	t.Run("reap closes stale runs and keeps live ones", func(t *testing.T) {
+		st := newStore(t)
+		mustCreateAt(t, st, "run-1", "acme", baseTime)
+		mustCreateAt(t, st, "run-2", "acme", baseTime.Add(time.Second))
+		if _, ok, err := st.Claim(ctx, "worker-1"); err != nil || !ok {
+			t.Fatalf("Claim: %v, %v", ok, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+
+		reaped, err := st.Reap(ctx, 10*time.Millisecond)
+		if err != nil {
+			t.Fatalf("Reap: %v", err)
+		}
+		if reaped != 1 {
+			t.Fatalf("Reap = %d, want 1", reaped)
+		}
+		got, err := st.GetRun(ctx, "acme", "run-1")
+		if err != nil {
+			t.Fatalf("GetRun: %v", err)
+		}
+		if got.State != run.StateInterrupted || got.Failure == nil || got.Failure.Code != "INTERRUPTED" {
+			t.Fatalf("reaped run = %+v", got)
+		}
+		events, err := st.Events(ctx, "acme", "run-1", 0)
+		if err != nil {
+			t.Fatalf("Events: %v", err)
+		}
+		if len(events) != 1 || events[0].StopReason != "interrupted" {
+			t.Fatalf("events = %+v", events)
+		}
+		// A run that was never claimed is untouched.
+		if queued, err := st.CountQueued(ctx); err != nil || queued != 1 {
+			t.Fatalf("CountQueued = %d, %v; want 1", queued, err)
+		}
+		// Reaping again is a no-op.
+		if reaped, err := st.Reap(ctx, time.Millisecond); err != nil || reaped != 0 {
+			t.Fatalf("second Reap = %d, %v; want 0", reaped, err)
+		}
+	})
+
 	t.Run("list pages newest first", func(t *testing.T) {
 		st := newStore(t)
 		for i, id := range []string{"run-1", "run-2", "run-3"} {

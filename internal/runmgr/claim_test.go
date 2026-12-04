@@ -292,3 +292,81 @@ func TestExpireSurvivesAppendFailure(t *testing.T) {
 	}
 	t.Fatal("expired run was not closed")
 }
+
+// reapSpy counts reaper calls.
+type reapSpy struct {
+	store.Store
+	mu    sync.Mutex
+	calls int
+}
+
+func (s *reapSpy) Reap(ctx context.Context, staleAfter time.Duration) (int, error) {
+	s.mu.Lock()
+	s.calls++
+	s.mu.Unlock()
+	return s.Store.Reap(ctx, staleAfter)
+}
+
+func TestReaperRunsPeriodically(t *testing.T) {
+	spy := &reapSpy{Store: memory.New()}
+	cfg := testConfig()
+	cfg.ReapInterval = 5 * time.Millisecond
+	m := newManagerWithStore(t, cfg, &scriptedRunner{}, spy)
+	_ = m
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		spy.mu.Lock()
+		calls := spy.calls
+		spy.mu.Unlock()
+		if calls >= 2 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("reaper never ran")
+}
+
+// conflictStore makes FinishRun lose to another closer.
+type conflictStore struct {
+	store.Store
+	state run.State
+	code  string
+}
+
+func (c *conflictStore) FinishRun(context.Context, string, store.Outcome) error {
+	return store.ErrConflict
+}
+
+func (c *conflictStore) GetRun(ctx context.Context, tenantID, id string) (store.Run, error) {
+	rec, err := c.Store.GetRun(ctx, tenantID, id)
+	if err != nil {
+		return store.Run{}, err
+	}
+	if c.state != "" && !rec.State.Terminal() {
+		rec.State = c.state
+		rec.Failure = &store.Failure{Code: c.code, Message: "closed elsewhere"}
+		rec.FinishedAt = time.Now()
+	}
+	return rec, nil
+}
+
+func TestFinishAdoptsTheStoredTerminalState(t *testing.T) {
+	block := make(chan struct{})
+	runner := &scriptedRunner{block: block, started: make(chan struct{}, 1)}
+	st := &conflictStore{Store: memory.New(), state: run.StateInterrupted, code: "INTERRUPTED"}
+	m := newManagerWithStore(t, testConfig(), runner, st)
+
+	rec := startRun(t, m, "q")
+	select {
+	case <-runner.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not start")
+	}
+	close(block)
+
+	got := waitState(t, m, "acme", rec.ID, run.StateInterrupted)
+	if got.Failure == nil || got.Failure.Code != "INTERRUPTED" {
+		t.Fatalf("failure = %+v, want INTERRUPTED", got.Failure)
+	}
+}
