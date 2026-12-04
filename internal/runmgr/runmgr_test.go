@@ -364,6 +364,10 @@ func TestSlowSubscriberDropped(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("runner did not emit")
 	}
+	// The drop only happens while the pipeline is full, so let the publisher
+	// fill the unread buffer first. Draining immediately races it and can
+	// deliver every event instead of dropping the subscriber.
+	time.Sleep(20 * time.Millisecond)
 
 	var received int
 	deadline := time.After(2 * time.Second)
