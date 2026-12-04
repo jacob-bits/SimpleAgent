@@ -137,6 +137,8 @@ func statusFor(err error) (status int, code string, retryable bool) {
 		return http.StatusNotFound, "RUN_NOT_FOUND", false
 	case errors.Is(err, runmgr.ErrNotCancelable):
 		return http.StatusConflict, "RUN_TERMINAL", false
+	case errors.Is(err, runmgr.ErrStoreUnavailable):
+		return http.StatusServiceUnavailable, "STORE_UNAVAILABLE", true
 	case errors.Is(err, runmgr.ErrUnknownTenant):
 		return http.StatusForbidden, "UNKNOWN_TENANT", false
 	case errors.Is(err, runmgr.ErrEmptyQuestion):
