@@ -112,7 +112,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | G9 | 评审流程 | ✅ | 分诊、门禁、评论规范、合并决策 |
 | G10 | AGENTS.md | ✅ | 红线、检索顺序、文档治理 |
 | G11 | SECURITY.md | ❌ | 无漏洞上报渠道（有安全边界却无披露政策） |
-| G12 | 文档索引一致性 | ✅ | README 设计文档列表已包含 `mcp.md`、`backend/overview.md` 与本报告 |
+| G12 | 文档索引一致性 | ✅ | README 设计文档列表已包含 `design-drafts/mcp.md`、`backend/overview.md` 与本报告 |
 
 ## 3. 优先级
 

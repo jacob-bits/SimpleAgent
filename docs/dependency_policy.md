@@ -52,7 +52,7 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 有四个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）与 pgx（Postgres 驱动）。
+当前 `go.mod` 有四个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）与 pgx（Postgres 驱动）。下表另有一项 MCP SDK 提案，尚未引入。
 
 | 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
 | --- | --- | --- | --- |
@@ -60,6 +60,9 @@
 | `github.com/spf13/viper` | `adopted`（2026-12-04 引入，配置栈迁移，见 [ADR-0007](adr/0007-config-yaml-viper.md)） | YAML/JSON 读取、格式识别、默认值与文件合并、严格解码 | 只引 `gopkg.in/yaml.v3` 自写合并（首选回退）；koanf（生态较小）；继续用 stdlib JSON（无注释、每加一段手写解码） |
 | `github.com/go-viper/mapstructure/v2` | `adopted`（viper 的解码器；直接引用它的 `DecoderConfig` 才能关闭弱类型输入） | 结构体解码与未知键检查 | 不直接引用、改用 viper 默认的弱类型输入（`"4"` 会被静默接收） |
 | `github.com/jackc/pgx/v5` | `adopted`（2026-12-04 引入，Postgres store 的驱动） | 连接池、参数化查询、事务与行锁、`jsonb` 读写 | `lib/pq`（零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch）；`database/sql` + 手写连接池与重试（重复造轮子） |
+| `github.com/modelcontextprotocol/go-sdk` | `proposed`（2026-12-04，MCP 客户端设计 v2） | MCP 协议与传输：JSON-RPC、stdio、Streamable HTTP/SSE、版本协商、`Mcp-*` 头 | 手写协议层；继续用只支持 `2025-11-25` 的旧版 SDK |
+
+MCP SDK 提案：`v1.9.0`；要求 Go 1.25，当前下限 1.26（[ADR-0006](adr/0006-go-version-policy.md)）已满足；8 个直接依赖（JWT、JSON Schema、OAuth2、`x/time`、`x/tools` 等），许可为 Apache-2.0 / MIT / BSD 类，无 cgo；`govulncheck` 已进门禁。设计与范围见 [ADR-0008](adr/0008-mcp-client-sdk.md) 与 [MCP 客户端设计（v2）](design-drafts/mcp.md)。
 
 状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
