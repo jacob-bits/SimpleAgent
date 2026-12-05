@@ -189,7 +189,7 @@ examples/           演示文本
 - 工具超时依赖 context 协作，无法强杀忽略 context 的阻塞实现。
 - 认证只有静态 Key 与 dev-local 两模式；审批与沙箱执行器仍只有注册期 fail-closed 门控。
 - LLM 失败不自动重试；解析失败不自动修复。
-- MCP 客户端目前只有设计文档（[docs/mcp.md](docs/mcp.md)），尚未实现；当前版本仍只内置只读 `read_file`。
+- MCP 客户端目前只有设计文档（[MCP 客户端设计（v2）](docs/design-drafts/mcp.md)），尚未实现；当前版本仍只内置只读 `read_file`。
 
 ## 安全
 
@@ -206,7 +206,7 @@ examples/           演示文本
 - [Parser 详细设计](docs/parser.md)
 - [LLM Adapter 详细设计](docs/llm_adapter.md)
 - [工具定义设计](docs/tool_definition.md)
-- [MCP 系统设计](docs/mcp.md)（设计稿，未实现）
+- [MCP 客户端设计（v2）](docs/design-drafts/mcp.md)（设计稿，未实现）
 - [read_file 详细设计](docs/read_file.md)
 - [Agent Loop 详细设计](docs/agent_loop.md)
 - [CLI 详细设计](docs/cli.md)

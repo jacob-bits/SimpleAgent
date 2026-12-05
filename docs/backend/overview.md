@@ -1,7 +1,7 @@
 # 后端化缺口分析
 
 > 分析稿。对象：当前 v0（单进程 CLI）与"健壮后端"之间的差距。
-> 相关：[DESIGN.md](../../DESIGN.md) §2/§12、[docs/mcp.md](../mcp.md)、[docs/llm_adapter.md](../llm_adapter.md)。
+> 相关：[DESIGN.md](../../DESIGN.md) §2/§12、[MCP 客户端设计（v2）](../design-drafts/mcp.md)、[docs/llm_adapter.md](../llm_adapter.md)。
 > 本文只讨论缺口与目标形态，不含实施代码。
 
 ## 0. 结论
@@ -27,7 +27,7 @@ HTTP、数据库、指标是围绕这三者的管线。**先加 HTTP 而不先�
 |---|---|
 | 已经可用 | 配置加载与校验、ReAct 循环与 7 类终止守卫、工具契约与参数校验、read_file 边界、CLI 与退出码、httptest 端到端、CI（race/shuffle/gofmt/vet）、parser fuzz |
 | 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`Event`（截断；只有 run id，无 seq/时间戳/持久化）、`Usage`（已按 Run 累计；成本与账本未做） |
-| 只有设计稿 | MCP 客户端（docs/mcp.md）、LLM 重试/流式、人工审批 |
+| 只有设计稿 | MCP 客户端（docs/design-drafts/mcp.md）、LLM 重试/流式、人工审批 |
 | 完全缺失 | HTTP/API 契约、会话与运行状态、持久化、认证授权、多租户、队列与背压、结构化日志/指标/追踪、部署物、评测体系 |
 
 关键代码事实（后文反复引用）：
@@ -157,7 +157,7 @@ type Executor interface {
 | Executor 抽象与沙箱 | 见 §2.3；任何写操作都依赖它 | P1 |
 | 审批流（持久化 + TTL + 恢复） | `Dangerous` 工具目前根本无法注册，也没有替代路径 | P1 |
 | 凭据代理 | 现在只有全局一个 API Key | P1 |
-| MCP 客户端 | 设计已完成（[docs/mcp.md](../mcp.md)），是低成本扩展工具面的路径 | P1 |
+| MCP 客户端 | 设计已完成（[MCP 客户端设计（v2）](../design-drafts/mcp.md)），是低成本扩展工具面的路径 | P1 |
 | 工具输出信任标记 | 文件内容会进 prompt，提示词注入需要在协议层标注来源 | P1 |
 | 工具级资源强制 | 内存/CPU/时间目前是声明式的 | P2 |
 | 结果大小上限与截断策略 | 大 observation 会挤爆预算并放大成本 | P1 |
@@ -362,7 +362,7 @@ run.finished | run.canceled
 - Executor 抽象 + 子进程/容器沙箱；
 - 审批流（waiting_approval + TTL + 恢复）；
 - 凭据代理；
-- MCP 客户端（按 [docs/mcp.md](../mcp.md)）；
+- MCP 客户端（按 [MCP 客户端设计（v2）](../design-drafts/mcp.md)）；
 - 原生 tool calling + 单步多工具；
 - 上下文压缩与 token 预算。
 
