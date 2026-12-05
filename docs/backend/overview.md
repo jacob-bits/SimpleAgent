@@ -368,6 +368,8 @@ run.finished | run.canceled
 - 原生 tool calling + 单步多工具；
 - 上下文压缩与 token 预算。
 
+**部署**：本阶段引入 Executor 与沙箱，部署形态与需要容器化的依赖清单见 [deployment.md](deployment.md)。
+
 **验收**：危险工具在无 approver 时仍 fail-closed；审批超时后 Run 终态明确且可审计。
 
 ### Phase 4 — 质量与规模

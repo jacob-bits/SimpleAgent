@@ -51,7 +51,7 @@
 | 多副本/共享配额 | 当前不做 | 单实例是当前全部；未来做多副本需重新选型 |
 | 幂等键 | 已落地 | `Idempotency-Key` 头 + 唯一约束：同 key 同请求返回原 run，不同请求 422（[phase2.md](phase2.md) §7、§15.2） |
 | 认证/OIDC | 静态 Key 已落地；OIDC 顺延 Phase 3 | Phase 2 继续用静态 Key/dev-local；OIDC 库待选（决策 5） |
-| 部署物 | 未实现（P1） | Dockerfile、探针、发布流水线（[overview.md](overview.md#L203)） |
+| 部署物 | 未实现（P1） | Dockerfile、探针、发布流水线（[overview.md](overview.md#L203)）；需要容器化的组件清单见 [deployment.md](deployment.md) |
 
 ## 4. 持久化
 

@@ -204,6 +204,7 @@ examples/           演示文本
 - [Phase 1 服务设计](docs/backend/phase1.md)
 - [Phase 2 持久化与恢复](docs/backend/phase2.md)（已实施）
 - [API 契约与消费](docs/api.md)
+- [部署形态与容器化依赖清单](docs/backend/deployment.md)
 - [Parser 详细设计](docs/parser.md)
 - [LLM Adapter 详细设计](docs/llm_adapter.md)
 - [工具定义设计](docs/tool_definition.md)
