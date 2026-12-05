@@ -23,9 +23,14 @@ LDFLAGS := -s -w \
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
 COMMANDS  := agent server
 
-.PHONY: check fmt fix lint vet build test cover dist test-integration cross
+.PHONY: check fmt fix lint vet build test cover dist test-integration cross api-spec
 
 check: fmt vet lint build test cover cross
+
+# 规范是生成物：改动 internal/api 的 DTO/路由后重新生成 api/openapi.yaml。
+# CI 不调用本目标，只跑 make test；golden 测试会在规范过期时失败。
+api-spec:
+	UPDATE_OPENAPI=1 $(GO) test ./internal/api -run '^TestOpenAPISpecUpToDate$$' -count=1
 
 # 只扫本模块的包目录：.scratch/ 缓存与 .agents/ worktree 里的 Go 源码不属于本模块
 fmt:

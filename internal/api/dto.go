@@ -52,6 +52,13 @@ type listDTO struct {
 	NextCursor string   `json:"next_cursor,omitempty"`
 }
 
+// statusResponse is shared by the probes and the cancel fallback. Mode is set
+// only by /healthz.
+type statusResponse struct {
+	Mode   string `json:"mode,omitempty"`
+	Status string `json:"status"`
+}
+
 type eventDTO struct {
 	Seq         int64  `json:"seq"`
 	RunID       string `json:"run_id,omitempty"`

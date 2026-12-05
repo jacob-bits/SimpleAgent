@@ -146,7 +146,7 @@ func (s *Server) handleCancel(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusAccepted, runToDTO(rec))
 		return
 	}
-	s.writeJSON(w, http.StatusAccepted, map[string]string{"status": "canceling"})
+	s.writeJSON(w, http.StatusAccepted, statusResponse{Status: "canceling"})
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
@@ -154,19 +154,19 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	if reporter, ok := s.deps.Auth.(interface{ Mode() string }); ok {
 		mode = reporter.Mode()
 	}
-	s.writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "mode": mode})
+	s.writeJSON(w, http.StatusOK, statusResponse{Mode: mode, Status: "ok"})
 }
 
 func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Manager.Draining() {
-		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		s.writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "draining"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), readyPingTimeout)
 	defer cancel()
 	if err := s.deps.Manager.Ready(ctx); err != nil {
-		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+		s.writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "unavailable"})
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	s.writeJSON(w, http.StatusOK, statusResponse{Status: "ready"})
 }
