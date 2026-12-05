@@ -126,6 +126,8 @@ type Executor interface {
 | 取消与幂等键 | 客户端断开是否取消 Run、重试是否重复计费，必须先定语义 | P1 |
 | 列表/分页/保留期查询 | 运维与前端都需要 | P2 |
 
+> 2026-12-05 更新：OpenAPI 契约已由代码生成，见 [api/openapi.yaml](../../api/openapi.yaml) 与 [ADR-0009](../adr/0009-openapi-generated-from-code.md)；本表保留 2026-12-03 的缺口分析，其余项不变。
+
 ### 3.2 运行编排
 
 | 缺口 | 为什么 | P |
