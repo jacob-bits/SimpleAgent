@@ -52,7 +52,7 @@
 
 ### 4.1 模块依赖
 
-当前 `go.mod` 有五个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）、pgx（Postgres 驱动）与 Prometheus SDK（`/metrics`）。
+当前 `go.mod` 有五个直接模块依赖：chi（零传递依赖）、viper（配置）、mapstructure（viper 的解码器类型）、pgx（Postgres 驱动）与 Prometheus SDK（`/metrics`）；另有 `go.yaml.in/yaml/v3` 作为 viper 的间接依赖已在树中，直接引用提案见本表 `proposed` 行。
 
 | 模块 | 状态 | 替我们造的轮子 | 否决的替代方案 |
 | --- | --- | --- | --- |
@@ -61,8 +61,11 @@
 | `github.com/go-viper/mapstructure/v2` | `adopted`（viper 的解码器；直接引用它的 `DecoderConfig` 才能关闭弱类型输入） | 结构体解码与未知键检查 | 不直接引用、改用 viper 默认的弱类型输入（`"4"` 会被静默接收） |
 | `github.com/jackc/pgx/v5` | `adopted`（2026-12-04 引入，Postgres store 的驱动） | 连接池、参数化查询、事务与行锁、`jsonb` 读写 | `lib/pq`（零依赖，但没有连接池、没有 `LISTEN/NOTIFY`、没有 batch）；`database/sql` + 手写连接池与重试（重复造轮子） |
 | `github.com/prometheus/client_golang` | `adopted`（2026-12-04 引入，Phase 2 第 4 步的 `/metrics`） | 指标注册表、一致性检查、Prometheus 文本格式与 `promhttp` 导出 | 手写 exposition 文本（`# HELP`/`# TYPE`、直方图分桶、转义与浮点格式都要自己维护，错了只在 scrape 时才暴露）；OpenTelemetry metrics（Phase 3 才引入，现阶段依赖树重得多） |
+| `go.yaml.in/yaml/v3` | `proposed`（2026-12-05 提案，为生成 `api/openapi.yaml` 直接引用；当前仅作为 viper 的间接依赖） | YAML 编解码：键序、字符串引号与多行、类型解析、锚点/别名；手写 emitter 要覆盖这些边界 | 继续只出 JSON（零依赖，但项目已选择 YAML）；自写 emitter（引号、多行与类型规则复杂，易错）；`viper.WriteConfigAs`（键名小写化，会破坏 `$ref`/`operationId` 等）；`gopkg.in/yaml.v3`（旧模块路径，与 viper 已用的新路径并存会多一棵树） |
 
 Prometheus SDK 的提案细节：依赖树为 `beorn7/perks`、`cespare/xxhash/v2`、`prometheus/client_model`、`prometheus/common`、`prometheus/procfs`、`google.golang.org/protobuf`、`golang.org/x/sys`，许可全是 MIT / Apache-2.0 / BSD 类；纯 Go、无 cgo，`make cross` 与三个平台照常。状态直接记 `adopted` 而非先 `proposed`：候选在 2026-12-03 的[选型清单](backend/stack.md)决策 2 已确认，第 4 步设计评审再次确认；本行按 §3.1 补齐了提案内容，落地与 `go.mod` 在同一个 PR。
+
+`go.yaml.in/yaml/v3` 的提案细节：用途是让 `internal/api` 把代码生成的 OpenAPI 文档稳定编码为 `api/openapi.yaml`。标准库没有 YAML 编码，自研 emitter 需要正确处理引号、多行字符串、键序与类型歧义，属于 §2 “自研几乎必然出错”的轮子；viper 的 `WriteConfigAs` 会小写化配置键，不能用于写 `$ref` / `operationId`。依赖树：该模块 `go.mod` 没有 `require`，零传递依赖；纯 Go、无 cgo，`make cross` 与三个平台照常。许可：MIT / Apache-2.0 双许可，符合 §2 硬门槛。维护：该模块当前选中版本（见 `go.mod` 与 [stack.md](backend/stack.md) §10）的模块时间戳为 2026-07-26，在 12 个月窗口内。它当前已是 viper 的间接依赖（`go.mod` 标 `// indirect`），并随 viper 的 YAML codec 进入构建图（`go mod why` 链路：`internal/config` → `viper` → `viper/internal/encoding/yaml` → `go.yaml.in/yaml/v3`）；改为直接引用不新增模块、不改版本、不引入 cgo。否决的替代方案见上表；首选回退是只生成 `api/openapi.json`（零依赖）。漏洞扫描：本提案的本地 `govulncheck` 因模块缓存只读未能完成，落地 PR 由 CI 的 Vulnerability job 复核。状态为 `proposed`：确认前不改 `go.mod`、不写 import，只在提案 PR 里登记本行与本节。
 
 状态取值：`proposed`（待确认）、`adopted`（已引入）、`removed`（已移除）、`rejected`（否决）。版本不在这里重复，见 [backend/stack.md](backend/stack.md) §10。
 
