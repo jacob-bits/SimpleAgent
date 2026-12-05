@@ -121,7 +121,7 @@ curl -sS -X POST -H "Authorization: Bearer secret" http://127.0.0.1:8080/v1/runs
 curl -sS -N -H "Authorization: Bearer secret" http://127.0.0.1:8080/v1/runs/<id>/events
 ~~~
 
-dev-local 模式下去掉 `Authorization` 头即可。端点、字段与错误码以 [internal/api](internal/api/) 为准；设计见 [docs/backend/phase1.md](docs/backend/phase1.md)。退出码：`0` 干净退出、`1` 服务或停机失败、`2` flag/配置/启动失败。
+dev-local 模式下去掉 `Authorization` 头即可。端点与字段形状见 [api/openapi.yaml](api/openapi.yaml)（由代码生成）；错误码的稳定取值仍以 [internal/api](internal/api/) 为准（规范暂未把它们做成机器 enum）。设计见 [docs/backend/phase1.md](docs/backend/phase1.md)，生成、验证与消费方式见 [docs/api.md](docs/api.md)。改动 API 后运行 `make api-spec` 更新规范，`make test` 会拒绝过期文件。退出码：`0` 干净退出、`1` 服务或停机失败、`2` flag/配置/启动失败。
 
 三个不走 `/v1` 的端点：
 
@@ -203,6 +203,7 @@ examples/           演示文本
 - [后端化前置要求（基础建设检查）](docs/backend/readiness.md)
 - [Phase 1 服务设计](docs/backend/phase1.md)
 - [Phase 2 持久化与恢复](docs/backend/phase2.md)（已实施）
+- [API 契约与消费](docs/api.md)
 - [Parser 详细设计](docs/parser.md)
 - [LLM Adapter 详细设计](docs/llm_adapter.md)
 - [工具定义设计](docs/tool_definition.md)

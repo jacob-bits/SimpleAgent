@@ -77,20 +77,32 @@ func (s *Server) routes() http.Handler {
 		// Every /v1 route is authenticated; the group keeps that guarantee in
 		// one place instead of once per route.
 		r.Use(s.authenticated)
-		r.With(withTimeout).Post("/runs", s.handleCreateRun)
-		r.With(withTimeout).Get("/runs", s.handleListRuns)
-		r.With(withTimeout).Get("/runs/{id}", s.handleGetRun)
-		r.With(withTimeout).Post("/runs/{id}/cancel", s.handleCancel)
-		// SSE streams live for the whole run, so it intentionally skips the
-		// per-request timeout.
-		r.Get("/runs/{id}/events", s.handleEvents)
+		for _, op := range apiOperations {
+			if op.Group == "/v1" {
+				s.mount(r, op)
+			}
+		}
 	})
-	r.Get("/healthz", s.handleHealthz)
-	r.Get("/readyz", s.handleReadyz)
-	if s.deps.Metrics != nil {
-		r.Get("/metrics", s.deps.Metrics.Handler().ServeHTTP)
+	for _, op := range apiOperations {
+		if op.Group == "" {
+			s.mount(r, op)
+		}
 	}
 	return r
+}
+
+// mount registers one operation. SSE operations deliberately skip the
+// per-request timeout because they live for the whole run.
+func (s *Server) mount(r chi.Router, op apiOperation) {
+	handler := op.Bind(s)
+	if handler == nil {
+		return
+	}
+	if op.Timeout {
+		r.With(withTimeout).Method(op.Method, op.Path, handler)
+		return
+	}
+	r.Method(op.Method, op.Path, handler)
 }
 
 func (s *Server) authenticated(next http.Handler) http.Handler {

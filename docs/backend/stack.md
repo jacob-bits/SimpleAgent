@@ -27,7 +27,7 @@
 
 | 项 | 状态 | 选型 / 说明 |
 |---|---|---|
-| 运行时 | 已落地 | Go 1.26（可构建下限，见 [ADR-0006](../adr/0006-go-version-policy.md)）、单二进制、5 个直接模块依赖（§10） |
+| 运行时 | 已落地 | Go 1.26（可构建下限，见 [ADR-0006](../adr/0006-go-version-policy.md)）、单二进制、6 个直接模块依赖（§10） |
 | HTTP 路由 | 已落地 | chi `v5.5.0`（决策 7、§10）：`/v1` 路由组统一挂鉴权，SSE 路由单独豁免超时；请求级中间件仍是自己的 `net/http` 实现 |
 | 并发与背压 | 已落地 | 默认 4 worker、32 排队；满则 429，不无限堆积（[config.go](../../internal/config/config.go#L125)、[runmgr.go](../../internal/runmgr/runmgr.go#L141)） |
 | 流式输出 | 已落地 | step 级 SSE；事件先落库再广播（`seq` 由 store 分配），订阅先挂 live 再按 `seq` 回放去重；订阅者缓冲 64，慢订阅断开（[phase1.md](phase1.md#L382)、[phase2.md](phase2.md) §15.7） |
@@ -83,7 +83,7 @@
 
 ## 6. 依赖登记状态
 
-本文件记录的是**决策**，登记状态与理由以 [dependency_policy.md](../dependency_policy.md) §4 为准（`go.mod` 现有 5 个直接依赖）。已采纳组件的版本快照见 §10。
+本文件记录的是**决策**，登记状态与理由以 [dependency_policy.md](../dependency_policy.md) §4 为准（`go.mod` 现有 6 个直接依赖）。已采纳组件的版本快照见 §10。
 
 | 方向 | 决策 | 登记状态 | 提案待补 |
 |---|---|---|---|
@@ -95,6 +95,7 @@
 | Redis | 当前不引 | — | 若未来需要共享限流/缓存再评估 |
 | HTTP 路由 | chi `v5.5.0`（决策 7） | 已登记 `adopted` | 零传递依赖、MIT；后续升级按依赖政策 §3.5 |
 | 配置 | YAML + viper `v1.21.0`（决策 8） | 已登记 `adopted` | 17 个直接 require（多数测试用）；上游发布停在 2025-09，按例外条款记录理由 |
+| OpenAPI YAML | `go.yaml.in/yaml/v3` | 已登记 `adopted` | 零传递依赖、纯 Go；只用于生成 `api/openapi.yaml` |
 
 ## 7. 与现有文档的关系
 
@@ -132,10 +133,11 @@ go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all   # �
 | `github.com/go-viper/mapstructure/v2` | `v2.4.0` | 模块（viper 解码器） | 结构体解码与未知键检查；关闭弱类型输入 | 已生效 |
 | `github.com/jackc/pgx/v5` | `v5.13.0` | 模块 | Postgres 驱动、连接池、事务（`store/postgres`） | 已生效 |
 | `github.com/prometheus/client_golang` | `v1.25.0` | 模块 | 指标注册表与 Prometheus 文本导出（`internal/metrics`、`/metrics`） | 已生效 |
+| `go.yaml.in/yaml/v3` | `v3.0.5` | 模块 | OpenAPI YAML 编码（`internal/api`、`api/openapi.yaml`） | 已生效 |
 | `golang.org/x/vuln/cmd/govulncheck` | `v1.10.0` | CI 工具 | 依赖与标准库漏洞扫描 | 已生效 |
 | `golangci-lint` | `v2.15.0` | 开发/CI 工具 | 静态检查 | 已生效 |
 | `actions/checkout` | `v7` | CI Action | 检出代码 | 已生效 |
 | `actions/setup-go` | `v7` | CI Action | 安装 Go（版本读 `go.mod`） | 已生效 |
 | `golangci/golangci-lint-action` | `v9` | CI Action | 运行 golangci-lint | 已生效 |
 
-当前 `go.mod` 的直接依赖是 chi、viper、mapstructure、pgx 与 Prometheus SDK。CI 会核对 `go.mod` 里每个模块都能在 [dependency_policy.md](../dependency_policy.md) §4 找到登记。
+当前 `go.mod` 的直接依赖是 chi、viper、mapstructure、pgx、Prometheus SDK 与 `go.yaml.in/yaml/v3`。CI 会核对 `go.mod` 里每个模块都能在 [dependency_policy.md](../dependency_policy.md) §4 找到登记。
