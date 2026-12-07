@@ -5,15 +5,20 @@ on:
   push:
     tags: ["v*"]
 
-# 创建 Release 与上传产物需要写权限；其余仍按最小权限
+# 创建 Release、上传产物与推送 GHCR 镜像需要写权限；其余仍按最小权限
 permissions:
   contents: write
+  packages: write
 
 jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # GHCR 要求镜像名为小写；owner 当前是 jacob-bits
+      IMAGE: ghcr.io/${{ github.repository_owner }}/simpleagent
+      TAG: ${{ github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -21,14 +26,47 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          # 产物用最新稳定版构建：go.mod 的下限只保证可构建，不享有安全修复
-          go-version: stable
+          # 发布归档与容器镜像统一固定在 1.26.11（go.mod 1.26 线的最新补丁）；
+          # 升级时同时改 Dockerfile、stack.md §10.1 与本行。
+          go-version: 1.26.11
           cache: false
 
       - name: Build archives
         run: make dist
         env:
           VERSION: ${{ github.ref_name }}
+
+      - name: Log in to GHCR
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      # 只推 vX.Y.Z，不推 latest；digest 由 push 输出记录，随 Release 一起发布。
+      - name: Build image
+        run: |
+          docker build \
+            --build-arg VERSION="$TAG" \
+            --build-arg COMMIT="$GITHUB_SHA" \
+            --build-arg CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg SOURCE_URL="${{ github.server_url }}/${{ github.repository }}" \
+            -t "$IMAGE:$TAG" .
+
+      - name: Push image and record digest
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE:$TAG" | tee /tmp/push.log
+          digest="$(awk '/digest:/ {print $3}' /tmp/push.log | tail -n1)"
+          test -n "$digest"
+          printf '%s:%s@%s\n' "$IMAGE" "$TAG" "$digest" > dist/image-digest.txt
+
+      # 首次 push 创建的包可能是 private；GITHUB_TOKEN 不可靠地修改包可见性，
+      # 所以这里只做匿名拉取检查并给出明确提示，不阻塞 Release。
+      - name: Check image visibility
+        run: |
+          docker logout ghcr.io >/dev/null 2>&1 || true
+          if docker manifest inspect "$IMAGE:$TAG" >/dev/null 2>&1; then
+            echo "image is publicly readable"
+          else
+            echo "::warning::GHCR package is not publicly readable; set Package settings -> Change visibility -> Public"
+          fi
 
       - name: Publish release
         env:
@@ -39,6 +77,6 @@ jobs:
             *-*) prerelease="--prerelease" ;;
           esac
           gh release create "${{ github.ref_name }}" \
-            dist/*.tar.gz dist/*.zip dist/checksums.txt \
+            dist/*.tar.gz dist/*.zip dist/checksums.txt dist/image-digest.txt \
             --title "${{ github.ref_name }}" \
             --generate-notes $prerelease
