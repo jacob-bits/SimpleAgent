@@ -74,6 +74,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stdout, "server %s\n", version.String())
 		return exitOK
 	}
+	if opts.healthcheck {
+		return runHealthcheck(ctx, opts.addr, stderr)
+	}
 
 	cfg, err := config.Load(opts.config)
 	if err != nil {
@@ -319,9 +322,10 @@ func printError(w io.Writer, err error) {
 
 // options are the command-line overrides layered on top of the config file.
 type options struct {
-	config  string
-	addr    string
-	version bool
+	config      string
+	addr        string
+	version     bool
+	healthcheck bool
 }
 
 func parseFlags(args []string, stdout, stderr io.Writer) (options, int) {
@@ -331,8 +335,9 @@ func parseFlags(args []string, stdout, stderr io.Writer) (options, int) {
 
 	var opts options
 	fs.StringVar(&opts.config, "config", "", "YAML configuration file (JSON also accepted); empty uses built-in defaults")
-	fs.StringVar(&opts.addr, "addr", "", "listen address; overrides server.addr")
+	fs.StringVar(&opts.addr, "addr", "", "listen address; overrides server.addr (with -healthcheck: probe target)")
 	fs.BoolVar(&opts.version, "version", false, "print build version and exit")
+	fs.BoolVar(&opts.healthcheck, "healthcheck", false, "probe /readyz at -addr and exit 0 (ready) or 1 (not ready)")
 
 	err := fs.Parse(args)
 	switch {
@@ -368,4 +373,5 @@ func printUsage(w io.Writer, fs *flag.FlagSet) {
 	_, _ = fmt.Fprintln(w, "Examples:")
 	_, _ = fmt.Fprintln(w, "  server -config config.example.yaml")
 	_, _ = fmt.Fprintln(w, "  SIMPLEAGENT_API_KEYS=acme:secret server -config config.example.yaml -addr 0.0.0.0:8080")
+	_, _ = fmt.Fprintln(w, "  server -healthcheck -addr 127.0.0.1:8080")
 }
