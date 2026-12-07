@@ -1,0 +1,17 @@
+# Keep the build context to source, module metadata and migrations. Local
+# state, credentials and caches must never enter an image layer.
+.git
+.github
+.agents
+.agent
+.scratch
+dist
+data
+deploy
+docs
+examples
+api
+coverage.out
+config*.json
+.env
+.env.*

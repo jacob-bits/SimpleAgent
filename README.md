@@ -133,6 +133,27 @@ dev-local 模式下去掉 `Authorization` 头即可。端点与字段形状见 [
 
 `/metrics` 由 `server.metrics_enabled` 控制（默认开；关闭时同时停止采集）。指标标签只有有界值（路由模式、状态码、关闭的枚举），不含租户或 run id。因为不鉴权，对外部署时把监听地址绑在回环或内网，不要把端口直接暴露到公网。
 
+容器里可以用 `server -healthcheck -addr 127.0.0.1:8080` 探 `/readyz`：200 退出 0，其它/连不上退出 1；它不读配置、不需要 API Key。k8s 仍用 httpGet。
+
+## 容器化运行
+
+镜像发布在 GHCR（当前只有 `linux/amd64`）。部署物与依赖清单见 [docs/backend/deployment.md](docs/backend/deployment.md)。
+
+~~~bash
+cp deploy/env.example .env       # 填 SIMPLEAGENT_IMAGE、数据库密码与 API Key
+docker compose up -d --wait
+curl -fsS http://127.0.0.1:8080/readyz
+docker compose down
+~~~
+
+compose 只消费镜像，不自带 `build:`；本地构建后用 `.env` 的 `SIMPLEAGENT_IMAGE` 指过去：
+
+~~~bash
+docker build --build-arg VERSION=dev -t ghcr.io/jacob-bits/simpleagent:dev .
+~~~
+
+Release 的 [image-digest.txt](https://github.com/jacob-bits/SimpleAgent/releases) 给出 digest，可在 `.env` 用 `@sha256:...` 固定镜像。
+
 ## 退出码
 
 | 码 | 含义 |
@@ -140,6 +161,8 @@ dev-local 模式下去掉 `Authorization` 头即可。端点与字段形状见 [
 | 0 | 成功，或显示 help |
 | 1 | 运行失败：LLM、解析、超时、取消、输出写入失败 |
 | 2 | 用法或启动期失败：flag、空问题、配置、根目录、构造失败 |
+
+`server -healthcheck` 成功（`/readyz` 200）为 0，未就绪或连不上为 1；flag 用法错误仍是 2。
 
 ## 开发
 

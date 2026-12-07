@@ -88,7 +88,19 @@ MCP SDK 提案：`v1.9.0`；要求 Go 1.25，当前下限 1.26（[ADR-0006](adr/
 
 `golangci-lint` 已进门禁，版本固定；本地安装需与 Go 工具链匹配（见 [backend/p0-design.md](backend/p0-design.md) §2.1）。`govulncheck` 由 CI 用 `go install golang.org/x/vuln/cmd/govulncheck@v1.10.0` 安装，不进 `go.mod`。扫描**跑在最新稳定 Go 上**，不跑在 `go.mod` 的下限上：扫的是最新标准库，下限一旦离开安全支持窗口（1.25 就是这么被抬掉的），用下限扫会长期报已修好的漏洞。窗口策略见 [ADR-0006](adr/0006-go-version-policy.md)。版本升级按 §3.5 处理。依赖更新由 `.github/dependabot.yml` 跟踪：`gomod` 与 `github-actions` 每周检查，PR 目标分支是 `dev`。
 
-### 4.3 已决策方向（提案待登记）
+### 4.3 容器镜像
+
+镜像不经过 `go.mod`，但同属外部依赖：新增或换版本按 §3 登记，版本与 digest 记在 [backend/stack.md](backend/stack.md) §10.1，部署形态见 [deployment.md](backend/deployment.md) §5。
+
+| 镜像 | 用途 | 状态 |
+| --- | --- | --- |
+| `golang` | 构建阶段：编译静态二进制；固定在与 `go.mod` 下限相同的 1.26 minor | `adopted`（2026-12-07） |
+| `gcr.io/distroless/static-debian12:nonroot` | 运行阶段：只读根、非 root、含 CA 证书 | `adopted`（2026-12-07） |
+| `postgres` | 唯一有状态依赖：队列、事件、账本、幂等键 | `adopted`（2026-12-07，17 为验证口径） |
+
+三者在 Dockerfile / compose 里都按 digest 固定，不使用 `latest`；`golang` builder 与发布归档统一固定在 1.26.11，不跟随 stable 抬到 1.27；镜像升级按 §3.5 登记并把版本/digest 更新到 stack §10.1。许可：Go 镜像 BSD-3-Clause、distroless Apache-2.0、PostgreSQL 镜像 PostgreSQL License，均为官方镜像；构建不要求 cgo。GHCR 上发布的 `simpleagent` 镜像是本仓库的发布产物，不是第三方依赖，不在此登记。
+
+### 4.4 已决策方向（提案待登记）
 
 Postgres（pgx）与 Prometheus SDK 已按 §4.1 登记并落地。OpenTelemetry、OIDC（Phase 2）已由 2026-12-03 的[选型清单](backend/stack.md)决策采用，但**尚未登记为提案**。具体模块、版本、许可、依赖树与构建影响在各自提案中补齐；登记并经维护者确认前，不写 `go.mod`、不进代码。
 
