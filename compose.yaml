@@ -1,0 +1,58 @@
+name: simpleagent
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE to postgres:17-alpine@sha256:...}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: simpleagent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: simpleagent
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U simpleagent -d simpleagent"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  server:
+    image: ${SIMPLEAGENT_IMAGE:?set SIMPLEAGENT_IMAGE to a ghcr.io tag or digest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["-config", "/etc/simpleagent/config.yaml"]
+    environment:
+      SIMPLEAGENT_API_KEYS: ${SIMPLEAGENT_API_KEYS:?set SIMPLEAGENT_API_KEYS to tenant:secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./deploy/config.yaml:/etc/simpleagent/config.yaml:ro
+      - ${SIMPLEAGENT_DATA_DIR:-./data}:/data:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "/server", "-healthcheck", "-addr", "127.0.0.1:8080"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
+    # Provisional until the P2 benchmark exists (readiness.md D9). Keep enough
+    # room for max_concurrent_runs (4) plus the Go runtime.
+    mem_limit: 1g
+    cpus: 2
+
+volumes:
+  pgdata:

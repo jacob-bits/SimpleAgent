@@ -8,6 +8,8 @@
 config.json
 config.yaml
 config.yml
+# The compose stack ships a tracked, secret-free config (see deploy/env.example).
+!deploy/config.yaml
 .env
 .env.*
 
@@ -28,3 +30,7 @@ config.yml
 
 # 发布产物（make dist）
 /dist/
+
+# compose 挂载的只读数据目录：保留目录，忽略内容
+/data/*
+!/data/.gitkeep
