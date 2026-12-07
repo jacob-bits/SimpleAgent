@@ -5,7 +5,7 @@
 
 ## 0. 结论
 
-- 已 `adopted` 的第三方运行时组件：**5 个**（chi、viper、mapstructure、pgx、Prometheus SDK）；组件与版本的快照见 §10，许可与依赖树见 [dependency_policy.md](../dependency_policy.md) §4.1。
+- 已 `adopted` 的第三方组件：**6 个 Go 模块**（chi、viper、mapstructure、pgx、Prometheus SDK、`go.yaml.in/yaml/v3`）与 **3 个容器镜像**（golang、distroless/static、Postgres）；组件与版本的快照见 §10/§10.1，许可与登记状态见 [dependency_policy.md](../dependency_policy.md) §4。
 - 已决策采用、待实施：**OpenTelemetry**（P1）、**OIDC**（Phase 3）。
 - 当前不做/不引：**Redis**、**多副本**；缓存推迟到 P2，当前无候选。
 - 已落地：标准库 HTTP/日志、进程内准入与限流、健康检查、优雅停机、运行态持久化（`internal/store`：memory / Postgres）、`/metrics`。
@@ -51,7 +51,7 @@
 | 多副本/共享配额 | 当前不做 | 单实例是当前全部；未来做多副本需重新选型 |
 | 幂等键 | 已落地 | `Idempotency-Key` 头 + 唯一约束：同 key 同请求返回原 run，不同请求 422（[phase2.md](phase2.md) §7、§15.2） |
 | 认证/OIDC | 静态 Key 已落地；OIDC 顺延 Phase 3 | Phase 2 继续用静态 Key/dev-local；OIDC 库待选（决策 5） |
-| 部署物 | 未实现（P1） | Dockerfile、探针、发布流水线（[overview.md](overview.md#L203)）；需要容器化的组件清单见 [deployment.md](deployment.md) |
+| 部署物 | 已落地（2026-12-07） | Dockerfile、compose、`-healthcheck` 探针、GHCR 镜像与 digest（[deployment.md](deployment.md)） |
 
 ## 4. 持久化
 
@@ -83,7 +83,7 @@
 
 ## 6. 依赖登记状态
 
-本文件记录的是**决策**，登记状态与理由以 [dependency_policy.md](../dependency_policy.md) §4 为准（`go.mod` 现有 6 个直接依赖）。已采纳组件的版本快照见 §10。
+本文件记录的是**决策**，登记状态与理由以 [dependency_policy.md](../dependency_policy.md) §4 为准（`go.mod` 现有 6 个直接依赖）。已采纳组件的版本快照见 §10，容器镜像见 §10.1。
 
 | 方向 | 决策 | 登记状态 | 提案待补 |
 |---|---|---|---|
@@ -96,14 +96,15 @@
 | HTTP 路由 | chi `v5.5.0`（决策 7） | 已登记 `adopted` | 零传递依赖、MIT；后续升级按依赖政策 §3.5 |
 | 配置 | YAML + viper `v1.21.0`（决策 8） | 已登记 `adopted` | 17 个直接 require（多数测试用）；上游发布停在 2025-09，按例外条款记录理由 |
 | OpenAPI YAML | `go.yaml.in/yaml/v3` | 已登记 `adopted` | 零传递依赖、纯 Go；只用于生成 `api/openapi.yaml` |
+| 容器镜像 | golang、distroless/static、postgres（17） | 已登记 `adopted`（2026-12-07） | 版本与 digest 见 §10.1；部署约定见 [deployment.md](deployment.md) §5 |
 
 ## 7. 与现有文档的关系
 
 - [phase1.md](phase1.md#L348) §8 的指标落地方式已由决策 2 改为 Prometheus SDK；Phase 1 仍不实现 `/metrics`，Phase 2 暴露 `/metrics`。
 - [overview.md](overview.md#L377) §8 的存储/依赖决策已标记为“已定”，细节指向本文件。
-- [dependency_policy.md](../dependency_policy.md#L76) §4.3 只记录“已决策采用、提案待登记”；实际版本与许可以该文件 §4.1 为准。
-- [readiness.md](readiness.md#L137) §3 的“当前不建议补”是 2026-12-03 的阶段性建议，不构成对 P1 的否决；本次不改该文。
-- 组件版本只记在本文件 §10；`dependency_policy` 负责登记状态与理由，不再重复版本，避免两处漂移。
+- [dependency_policy.md](../dependency_policy.md) §4.4 只记录“已决策采用、提案待登记”；实际版本与许可以该文件 §4.1 为准。
+- [readiness.md](readiness.md) §3 的“当前不建议补”是 2026-12-03 的阶段性建议，不构成对 P1 的否决；部署物已在 2026-12-07 落地。
+- 组件版本只记在本文件 §10/§10.1；`dependency_policy` 负责登记状态与理由，不再重复版本，避免两处漂移。
 
 ## 8. 验证
 
@@ -118,7 +119,7 @@ go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all   # �
 ## 9. 维护
 
 - 决策变化：先改 §1，再同步 §2–§5 与相关文档指针；不把新决策只写进聊天或 PR 描述。
-- 组件真正引入：在 `dependency_policy` 把状态改为 `adopted`，并更新本文件 §6 与 §10。
+- 组件真正引入：在 `dependency_policy` 把状态改为 `adopted`，并更新本文件 §6 与 §10/§10.1。
 - 版本只写在 §10，别处不复述；许可证、依赖树与构建影响仍记在 `dependency_policy` 的提案里。
 
 ## 10. 第三方组件与版本
@@ -141,3 +142,13 @@ go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}{{end}}' all   # �
 | `golangci/golangci-lint-action` | `v9` | CI Action | 运行 golangci-lint | 已生效 |
 
 当前 `go.mod` 的直接依赖是 chi、viper、mapstructure、pgx、Prometheus SDK 与 `go.yaml.in/yaml/v3`。CI 会核对 `go.mod` 里每个模块都能在 [dependency_policy.md](../dependency_policy.md) §4 找到登记。
+
+### 10.1 容器镜像
+
+镜像固定到 digest；升级按 [dependency_policy.md](../dependency_policy.md) §3.5 处理，并在同一 PR 更新本表与 Dockerfile / compose。`golang` builder 与发布归档都固定在 1.26.11（与 `go.mod` 下限同 minor）；升级时同一 PR 改本表、Dockerfile 与 [release.yml](../../.github/workflows/release.yml)，不抬 `go.mod` 下限。
+
+| 镜像 | 版本 / digest | 类别 | 用途 | 状态 |
+|---|---|---|---|---|
+| `golang` | `1.26.11@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62` | 容器镜像（构建） | 编译静态二进制 | 已生效 |
+| `gcr.io/distroless/static-debian12` | `nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab` | 容器镜像（运行） | 只读根、非 root、CA 证书 | 已生效 |
+| `postgres` | `17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73` | 容器镜像（数据） | 队列、事件、账本、幂等键 | 已生效 |

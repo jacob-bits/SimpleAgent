@@ -28,7 +28,7 @@ HTTP、数据库、指标是围绕这三者的管线。**先加 HTTP 而不先�
 | 已经可用 | 配置加载与校验、ReAct 循环与 7 类终止守卫、工具契约与参数校验、read_file 边界、CLI 与退出码、httptest 端到端、CI（race/shuffle/gofmt/vet）、parser fuzz |
 | 半成品 | `Capabilities`（3 个 bool，无实现）、`Budget`（只预扣不结算）、限流（进程内、按工具名窗口）、`Event`（截断；只有 run id，无 seq/时间戳/持久化）、`Usage`（已按 Run 累计；成本与账本未做） |
 | 只有设计稿 | MCP 客户端（docs/design-drafts/mcp.md）、LLM 重试/流式、人工审批 |
-| 完全缺失 | HTTP/API 契约、会话与运行状态、持久化、认证授权、多租户、队列与背压、结构化日志/指标/追踪、部署物、评测体系 |
+| 完全缺失 | HTTP/API 契约、会话与运行状态、持久化、认证授权、多租户、队列与背压、结构化日志/指标/追踪、评测体系 |
 
 关键代码事实（后文反复引用）：
 
@@ -202,7 +202,7 @@ type Executor interface {
 | HTTP server | 已用 `net/http` 落地；路由层确定改用 chi，见 [stack.md](stack.md) §1 决策 7 | P0 |
 | 中间件链（recover/request-id/超时/鉴权/限流/访问日志/指标） | 健壮性的主要落点 | P0 |
 | 配置分层（env 覆盖、12-factor） | 现在只有 JSON 文件 + flag，容器化不便 | P1 |
-| 部署物（Dockerfile、健康探针） | 无法交付 | P1 |
+| 部署物（Dockerfile、健康探针） | 已落地（2026-12-07）：Dockerfile、compose、`-healthcheck`、GHCR 镜像 | P1（已完成） |
 | 连接池与并发上限 | 上游 LLM 与 DB 都需要 | P1 |
 | 灰度与特性开关（模型/prompt 维度） | 换模型不应该靠重启 | P2 |
 

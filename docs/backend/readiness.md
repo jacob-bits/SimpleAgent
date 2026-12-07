@@ -79,7 +79,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 | E7 | 安全 job | ✅ | CI 的 Vulnerability job 跑 govulncheck v1.10.0；CodeQL / gosec 仍未接入 |
 | E8 | 覆盖率门槛或上报 | ✅ | 同 D6：`make cover` 进 CI，低于门槛直接失败 |
 | E9 | 分支保护 / required checks | ✅ | `protect-main` 与 `protect-dev` 都生效：禁删/禁强推/线性历史/只允许 squash，要求 7 项检查（Test / Test (stable) / Integration / Lint / Vulnerability / Build macos / Build windows） |
-| E10 | 发布流水线 | ✅ | [release.yml](../../.github/workflows/release.yml)：tag `v*` 触发，6 平台归档 + checksums + GitHub Release；零外部工具（`make dist` + `gh`） |
+| E10 | 发布流水线 | ✅ | [release.yml](../../.github/workflows/release.yml)：tag `v*` 触发，6 平台归档 + checksums + GHCR 镜像（`vX.Y.Z` + digest）+ GitHub Release；不额外安装工具（`make dist` + `docker` + `gh`） |
 | E11 | Actions 版本更新 | ✅ | `.github/dependabot.yml` 管 `gomod` 与 `github-actions`，每周检查、目标分支 `dev` |
 | E12 | 依赖缓存 | ✅ | 5 个 job 用 `cache: true` 按 go.sum 缓存模块（Test / Integration / Lint / Build ×2）；Test (stable) 与 Vulnerability 每次冷装，属于有意选择 |
 | E13 | `go mod tidy` 校验 | ✅ | Test job 跑 `go mod tidy` 后比对 `go.mod` / `go.sum`，有漂移即失败 |
@@ -122,7 +122,7 @@ P0 与 P1 的欠债已经清零：lint、LICENSE、覆盖率门槛、漏洞扫�
 
 ### 当前不建议补
 
-Phase 2 已经在没有 Docker 与 OpenTelemetry 的情况下落地，两者仍是 [stack.md](stack.md) §3/§5 记录的 P1 缺口：部署物（Dockerfile、探针）与分布式追踪。它们按 [overview.md](overview.md) 的 Phase 3 顺序评估，不因为 Phase 2 结束而自动纳入。
+部署物（Dockerfile、compose、`-healthcheck`、GHCR 镜像）已于 2026-12-07 落地，不再是缺口。OpenTelemetry 仍是 [stack.md](stack.md) §5 记录的 P1 缺口，按 [overview.md](overview.md) 的 Phase 3 顺序评估，不因为 Phase 2 结束而自动纳入。
 
 ## 4. 复现与检查环境
 
@@ -150,3 +150,4 @@ gh api repos/jacob-bits/SimpleAgent/rulesets --jq '.[] | {name, enforcement}'
 - 更正记录：2026-12-04 第四次重跑。A4 补 `config.yaml` / `config.yml` 忽略规则 ⚠️→✅；G11 落地 `SECURITY.md` ❌→✅，同时打开 GitHub 私有漏洞上报（仓库设置，不在 diff 里，`SECURITY.md` 的维护者操作记录留有验证命令）。统计 52/3/4 → 54/2/3。
 - 更正记录：2026-12-04 第三次重跑（关闭低成本项）。A6 加 `.editorconfig` ❌→✅；D12 显式 `-timeout` ⚠️→✅（`make test` 120s、集成 300s，CI 的 Test job 改调 `make test`）；C4 启用 gosec ⚠️→✅（14 条基线逐条处理：修 8、带理由 nolint 6，无整类排除；`nolintlint` 强制理由与具体 linter）；A8 改为「版本号 / 变更记录可追溯」并 ⚠️→✅——变更记录由 GitHub Release 自动生成，前提是 PR 标题合规，新增 CI 的 `PR title` job 校验并进 ruleset。统计 48/6/5 → 52/3/4。
 - 更正记录：2026-12-04 第二次重跑（Phase 2 落地后）。D13 集成测试分层 ⚠️→✅；E9 补上 Integration（本表此前只列 6 项，ruleset 实际要求 7 项）；A8 记录 `v0.1.0` 已打；A4 新发现 `config.yaml` 未忽略（⚠️）；C4 更正 staticcheck 已由 `standard` 集覆盖；D1/D2/D5 换成当前实测（279 Test / 43 文件 / 79 `t.Run` / 总覆盖 90.20%）；E1 补 `dev` 触发；F5 补两项关闭的安全增强；G3/G12 补 phase1/phase2。总计仍为 48/6/5（A4 ✅→⚠️ 与 D13 ⚠️→✅ 相互抵消）。
+- 更正记录：2026-12-07 部署物落地。新增 Dockerfile、compose、`-healthcheck`、GHCR 镜像发布（`vX.Y.Z` + digest）；E10 补镜像发布，§3 移除 Docker 缺口，统计不变（仍 54/2/3）。
